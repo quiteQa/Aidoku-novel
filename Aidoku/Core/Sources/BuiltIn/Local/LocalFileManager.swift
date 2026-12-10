@@ -583,8 +583,13 @@ extension LocalFileManager {
                     contentType: .novel
                 )
             }
-            let chNum = LocalFileNameParser.getMangaChapterNumber(from: originalURL.lastPathComponent)
-                ?? await LocalFileDataManager.shared.getNextChapterNumber(series: resolvedMangaId)
+            let chNum: Float = if let parsedChapterNumber = LocalFileNameParser.getMangaChapterNumber(
+                from: originalURL.lastPathComponent
+            ) {
+                parsedChapterNumber
+            } else {
+                await LocalFileDataManager.shared.getNextChapterNumber(series: resolvedMangaId)
+            }
             let data = try? Data(contentsOf: workingURL)
             let decoded = data.flatMap(TxtBookParser.decodeText) ?? ""
             let heading = decoded.components(separatedBy: .newlines).first(where: { $0.hasPrefix("#") })?

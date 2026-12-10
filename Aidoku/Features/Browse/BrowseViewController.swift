@@ -16,6 +16,12 @@ class BrowseViewController: BaseTableViewController {
 
     private lazy var refreshControl = UIRefreshControl()
     private lazy var emptyStackView = EmptyPageStackView()
+    private lazy var mediaSegmentedControl: UISegmentedControl = {
+        let control = UISegmentedControl(items: MediaFilterScope.allCases.map(\.title))
+        control.selectedSegmentIndex = MediaFilterScope.all.rawValue
+        control.addTarget(self, action: #selector(mediaScopeChanged(_:)), for: .valueChanged)
+        return control
+    }()
 
     private var hasAppliedInitialSnapshot = false
 
@@ -73,6 +79,17 @@ class BrowseViewController: BaseTableViewController {
         tableView.backgroundColor = .systemBackground
         tableView.keyboardDismissMode = .onDrag
         tableView.allowsMultipleSelectionDuringEditing = true
+
+        let headerContainer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 42))
+        mediaSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(mediaSegmentedControl)
+        NSLayoutConstraint.activate([
+            mediaSegmentedControl.leadingAnchor.constraint(equalTo: headerContainer.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            mediaSegmentedControl.trailingAnchor.constraint(equalTo: headerContainer.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            mediaSegmentedControl.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
+            mediaSegmentedControl.heightAnchor.constraint(equalToConstant: 30)
+        ])
+        tableView.tableHeaderView = headerContainer
 
         refreshControl.addTarget(self, action: #selector(refreshSourceLists(_:)), for: .valueChanged)
         tableView.refreshControl = refreshControl
@@ -245,6 +262,12 @@ extension BrowseViewController {
             updateExternalSources()
             refreshControl?.endRefreshing()
         }
+    }
+
+    @objc private func mediaScopeChanged(_ sender: UISegmentedControl) {
+        guard let scope = MediaFilterScope(rawValue: sender.selectedSegmentIndex) else { return }
+        viewModel.setMediaScope(scope)
+        updateDataSource()
     }
 
     @objc func openGuidePage() {

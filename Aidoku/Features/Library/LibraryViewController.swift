@@ -180,6 +180,8 @@ class LibraryViewController: OldMangaCollectionViewController {
                 options.append(.init(title: NSLocalizedString("FILTER_GROUPS"), options: viewModel.filterGroups.map { $0.title }))
             }
             header.options = options
+            header.showsCategoryMenu = !viewModel.categories.isEmpty || !viewModel.filterGroups.isEmpty
+            header.setMediaScope(viewModel.mediaScope)
             if let currentCategory = viewModel.currentCategory {
                 if let index = viewModel.categories.firstIndex(of: currentCategory) {
                     header.setSelectedOption(IndexPath(row: index, section: 1))
@@ -424,6 +426,14 @@ class LibraryViewController: OldMangaCollectionViewController {
             }
             self?.reloadItems()
         }
+        addObserver(forName: AppSettings.library.mediaTypeBadges.key) { [weak self] _ in
+            if AppSettings.library.mediaTypeBadges.get() {
+                self?.viewModel.badgeType.insert(.mediaType)
+            } else {
+                self?.viewModel.badgeType.remove(.mediaType)
+            }
+            self?.reloadItems()
+        }
     }
 
     private func registerHistoryNotifications() {
@@ -474,17 +484,15 @@ class LibraryViewController: OldMangaCollectionViewController {
 
         let config = UICollectionViewCompositionalLayoutConfiguration()
         config.interSectionSpacing = layout.configuration.interSectionSpacing
-        if !viewModel.categories.isEmpty || !viewModel.filterGroups.isEmpty {
-            let globalHeader = NSCollectionLayoutBoundarySupplementaryItem(
-                layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1),
-                    heightDimension: .absolute(40)
-                ),
-                elementKind: UICollectionView.elementKindSectionHeader,
-                alignment: .top
-            )
-            config.boundarySupplementaryItems = [globalHeader]
-        }
+        let globalHeader = NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(42)
+            ),
+            elementKind: UICollectionView.elementKindSectionHeader,
+            alignment: .top
+        )
+        config.boundarySupplementaryItems = [globalHeader]
         layout.configuration = config
 
         return layout
@@ -496,6 +504,7 @@ class LibraryViewController: OldMangaCollectionViewController {
 
         cell.badgeNumber = viewModel.badgeType.contains(.unread) ? info.unread : 0
         cell.badgeNumber2 = viewModel.badgeType.contains(.downloaded) ? info.downloads : 0
+        cell.showsMediaBadge = viewModel.badgeType.contains(.mediaType) && info.contentType.isNovelLike
 
         cell.setEditing(self.isEditing, animated: false)
     }
@@ -505,6 +514,7 @@ class LibraryViewController: OldMangaCollectionViewController {
 
         cell.badgeNumber = viewModel.badgeType.contains(.unread) ? info.unread : 0
         cell.badgeNumber2 = viewModel.badgeType.contains(.downloaded) ? info.downloads : 0
+        cell.showsMediaBadge = viewModel.badgeType.contains(.mediaType) && info.contentType.isNovelLike
 
         cell.setEditing(isEditing, animated: false)
     }
@@ -931,6 +941,8 @@ extension LibraryViewController {
             options.append(.init(title: NSLocalizedString("FILTER_GROUPS"), options: viewModel.filterGroups.map { $0.title }))
         }
         header.options = options
+        header.showsCategoryMenu = !viewModel.categories.isEmpty || !viewModel.filterGroups.isEmpty
+        header.setMediaScope(viewModel.mediaScope)
 
         if let currentCategory = viewModel.currentCategory {
             if let index = viewModel.categories.firstIndex(of: currentCategory) {
@@ -1066,6 +1078,17 @@ extension LibraryViewController {
                         self?.toggleFilter(method: .category, value: category)
                     }
                 })
+            } else if menu.title == LibraryFilter.FilterMethod.mediaType.title {
+                menu.replacingChildren(MediaContentType.allCases.map { type in
+                    UIAction(
+                        title: type.title,
+                        image: UIImage(systemName: type.systemImageName),
+                        attributes: .keepsMenuPresented,
+                        state: self.filterState(for: .mediaType, value: type.stringValue)
+                    ) { [weak self] _ in
+                        self?.toggleFilter(method: .mediaType, value: type.stringValue)
+                    }
+                })
             } else {
                 menu.replacingChildren(menu.children.map { element in
                     guard let menu = element as? UIMenu else { return element }
@@ -1187,6 +1210,20 @@ extension LibraryViewController {
                     }
                 } + [
                     UIMenu(
+                        title: LibraryFilter.FilterMethod.mediaType.title,
+                        image: LibraryFilter.FilterMethod.mediaType.image,
+                        children: MediaContentType.allCases.map { type in
+                            UIAction(
+                                title: type.title,
+                                image: UIImage(systemName: type.systemImageName),
+                                attributes: attributes,
+                                state: self.filterState(for: .mediaType, value: type.stringValue)
+                            ) { [weak self] _ in
+                                self?.toggleFilter(method: .mediaType, value: type.stringValue)
+                            }
+                        }
+                    ),
+                    UIMenu(
                         title: LibraryFilter.FilterMethod.contentRating.title,
                         image: LibraryFilter.FilterMethod.contentRating.image,
                         children: MangaContentRating.allCases.map { rating in
@@ -1280,6 +1317,19 @@ extension LibraryViewController: LibraryCategorySelectionHeaderDelegate {
             updateToolbar()
             updateNavbarItems()
 
+            await viewModel.loadLibrary()
+            updateEmptyStack()
+            updateDataSource()
+        }
+    }
+
+    nonisolated func mediaScopeSelected(_ scope: MediaFilterScope) {
+        Task { @MainActor in
+            guard viewModel.mediaScope != scope else { return }
+            viewModel.mediaScope = scope
+            deselectAllItems()
+            updateToolbar()
+            updateNavbarItems()
             await viewModel.loadLibrary()
             updateEmptyStack()
             updateDataSource()

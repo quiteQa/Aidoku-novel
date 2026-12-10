@@ -222,12 +222,81 @@ actor KavitaSourceRunner: Runner {
 
         baseUrl = lastWorkingMirrorCopy ?? baseUrl
 
+        let isEpub = chapter.files.contains { $0.format == 3 }
+        if isEpub {
+            return try await fetchEpubPages(chapter: chapter, baseUrl: baseUrl, apiKey: apiKey)
+        }
+
         return (0..<chapter.pages).compactMap { page in
             let path = "api/Reader/image?chapterId=\(chapter.id)&page=\(page)&apiKey=\(apiKey)&extractPdf=true"
             return URL(string: path, relativeTo: baseUrl).flatMap {
                 .init(content: .url(url: $0))
             }
         }
+    }
+
+    private func fetchEpubPages(
+        chapter: KavitaVolume.Chapter,
+        baseUrl: URL,
+        apiKey: String
+    ) async throws -> [AidokuRunner.Page] {
+        var mirror = lastWorkingMirror
+        let totalPages = max(1, chapter.pages)
+        var markdownChunks: [String] = []
+
+        for pageIndex in 0..<totalPages {
+            let path = "api/Book/\(chapter.id)/book-page?page=\(pageIndex)"
+            guard let data = try? await helper.requestRawData(
+                path: path,
+                accept: "text/html, application/json",
+                lastWorkingMirror: &mirror
+            ) else {
+                break
+            }
+            // Kavita BookController returns either a JSON-encoded string or raw HTML
+            let html = (try? JSONDecoder().decode(String.self, from: data))
+                ?? String(data: data, encoding: .utf8)
+                ?? ""
+            guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+
+            let converted = HTMLToNovelMarkdown.convert(html: html) { imgSrc in
+                if imgSrc.hasPrefix("http://") || imgSrc.hasPrefix("https://") {
+                    return imgSrc
+                }
+                let cleaned = imgSrc.hasPrefix("/") ? String(imgSrc.dropFirst()) : imgSrc
+                var resolved = URL(string: cleaned, relativeTo: mirror ?? baseUrl)?.absoluteString ?? imgSrc
+                if !apiKey.isEmpty && !resolved.contains("apiKey=") {
+                    resolved += (resolved.contains("?") ? "&" : "?") + "apiKey=\(apiKey)"
+                }
+                return resolved
+            }
+            if !converted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                markdownChunks.append(converted)
+            }
+        }
+
+        lastWorkingMirror = mirror
+        if !markdownChunks.isEmpty {
+            return [.init(content: .text(markdownChunks.joined(separator: "\n\n")))]
+        }
+
+        // Fallback: download raw EPUB file from Kavita and parse locally
+        let downloadPath = "api/Download/chapter?chapterId=\(chapter.id)"
+        let epubData = try await helper.requestRawData(path: downloadPath, lastWorkingMirror: &mirror)
+        lastWorkingMirror = mirror
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kavita_epub_\(chapter.id)", isDirectory: true)
+        tempDir.createDirectory()
+        let epubURL = tempDir.appendingPathComponent("book.epub")
+        try epubData.write(to: epubURL, options: .atomic)
+        let assetsDir = tempDir.appendingPathComponent("assets", isDirectory: true)
+        if let parsed = EpubParser.parse(url: epubURL, assetsDirectory: assetsDir) {
+            let fullText = parsed.book.chapters.map(\.markdown).joined(separator: "\n\n---\n\n")
+            if !fullText.isEmpty {
+                return [.init(content: .text(fullText))]
+            }
+        }
+        return []
     }
 
     func getMangaList(listing: AidokuRunner.Listing, page: Int) async throws -> AidokuRunner.MangaPageResult {

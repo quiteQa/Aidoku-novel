@@ -914,3 +914,82 @@
 "HOURS_TOTAL" = "hours total";
 "MINUTES_PER_DAY" = "minutes per day";
 "PERFECT" = "Perfect";
+
+
+// Novel & Dual-Media Support
+"NOVEL" = "Novel";
+"MEDIA_TYPE" = "Media Type";
+"MEDIA_MIXED" = "Manga & Novel";
+"MEDIA_TYPE_BADGES" = "Media Type Badges";
+"TXT_NAME" = "Plain Text";
+"MD_NAME" = "Markdown";
+"LOCAL_FILES_NOVEL_TAGLINE" = "Read local manga & novel files (CBZ, EPUB, TXT, MD)";
+"IMPORT_CHAPTER_COUNT_%i" = "%i chapters detected";
+
+// OPDS Self-Hosted Source
+"OPDS" = "OPDS";
+"OPDS_TAGLINE" = "Connect to OPDS 1.x / 2.0 catalog servers (Calibre-Web, Kavita, Komga)";
+"OPDS_SETUP" = "OPDS Setup";
+"OPDS_INFO" = "OPDS is an open ebook & comic syndication protocol supported by Calibre-Web, Kavita, Komga, and other self-hosted servers.";
+"OPDS_SERVER_URL" = "OPDS Feed URL";
+"USERNAME_OPTIONAL" = "Username (Optional)";
+"PASSWORD_OPTIONAL" = "Password (Optional)";
+
+// CJK & Vertical Typography
+"TEXT_WRITING_MODE" = "Writing Direction";
+"TEXT_WRITING_HORIZONTAL" = "Horizontal";
+"TEXT_WRITING_VERTICAL" = "Vertical (Tategaki)";
+"TEXT_FIRST_LINE_INDENT" = "First-Line Indent";
+"INDENT_AUTO_CJK" = "Smart (ZH 2em / JA 1em)";
+"INDENT_NONE" = "None";
+"INDENT_1_CHAR" = "1 Character";
+"INDENT_2_CHAR" = "2 Characters";
+"TEXT_PARAGRAPH_SPACING" = "Paragraph Spacing";
+"TEXT_LETTER_SPACING" = "Character Spacing";
+"TEXT_ALIGNMENT" = "Text Alignment";
+"ALIGN_NATURAL" = "Left / Top";
+"ALIGN_JUSTIFIED" = "Justified";
+"TEXT_TATE_CHU_YOKO" = "Combine 2-Digit Numbers in Vertical";
+"TEXT_RUBY_FURIGANA" = "Show Ruby / Furigana";
+
+// Bookmarks & In-Chapter Search
+"BOOKMARKS" = "Bookmarks";
+"ADD_BOOKMARK" = "Add Bookmark";
+"REMOVE_BOOKMARK" = "Remove Bookmark";
+"NO_BOOKMARKS" = "No Bookmarks";
+"NO_BOOKMARKS_TEXT" = "Tap the bookmark icon in the reader to save your place.";
+"CHAPTER_TOC" = "Contents";
+"TEXT_SEARCH" = "Search in Text";
+"TEXT_SEARCH_PLACEHOLDER" = "Search in current chapter…";
+"TEXT_SEARCH_ALL_CHAPTERS" = "Search Cached Chapters";
+"NO_SEARCH_RESULTS" = "No Matches Found";
+
+// TTS Audiobook
+"TTS_LISTEN" = "Read Aloud (TTS)";
+"TTS_PLAY" = "Play";
+"TTS_PAUSE" = "Pause";
+"TTS_STOP" = "Stop";
+"TTS_RATE" = "Speech Speed";
+"TTS_VOICE" = "Voice";
+"TTS_VOICE_AUTO" = "Auto (Match Language)";
+"TTS_SLEEP_TIMER" = "Sleep Timer";
+"TTS_TIMER_OFF" = "Off";
+"TTS_TIMER_15M" = "15 Minutes";
+"TTS_TIMER_30M" = "30 Minutes";
+"TTS_TIMER_60M" = "60 Minutes";
+"TTS_TIMER_END_OF_CHAPTER" = "End of Chapter";
+"TTS_AUTO_NEXT_CHAPTER" = "Auto-Play Next Chapter";
+
+// Apple Intelligence & System AI
+"AI_ASSISTANT" = "AI Reading Assistant";
+"AI_SUMMARY" = "Chapter Summary";
+"AI_CHARACTERS" = "Characters & Terms";
+"AI_EXPLAIN" = "Explain Selection";
+"AI_ASK_PLACEHOLDER" = "Ask about this chapter…";
+"AI_SEND" = "Ask";
+"AI_TRANSLATE_CHAPTER" = "System Translate";
+"AI_BILINGUAL_VIEW" = "Translation Preview";
+"AI_UNAVAILABLE_TITLE" = "Apple Intelligence Unavailable";
+"AI_UNAVAILABLE_INFO" = "On-device generative summaries require iOS 26+ with Apple Intelligence enabled. You can still use Apple System Translation and NaturalLanguage analysis below.";
+"AI_KEY_TERMS" = "Detected Names & Terms";
+"AI_GENERATING" = "Thinking on-device…";

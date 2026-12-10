@@ -72,4 +72,6 @@ extension Notification.Name {
     static let readerOrientation = Self("Reader.orientation")
     static let dictionaryDictionariesChanged = Self("Dictionary.dictionariesChanged")
     static let dictionaryVocabChanged = Self("Dictionary.vocabChanged")
+    static let bookmarksChanged = Self("Novel.bookmarksChanged")
+    static let libraryMediaScopeChanged = Self("Library.mediaScopeChanged")
 }

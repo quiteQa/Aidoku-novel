@@ -158,6 +158,11 @@ actor BackupManager {
             } else {
                 []
             }
+            let bookmarks: [BackupBookmark] = if options.history || options.libraryEntries {
+                CoreDataManager.shared.getBookmarks(context: context).map(BackupBookmark.init)
+            } else {
+                []
+            }
             let updateItems: [BackupUpdate] = if options.updates {
                 CoreDataManager.shared.getUpdates(context: context).compactMap(BackupUpdate.init)
             } else {
@@ -184,6 +189,7 @@ actor BackupManager {
                 trackItems: trackItems,
                 readingSessions: sessionItems,
                 vocabulary: vocabulary,
+                bookmarks: bookmarks,
                 updates: updateItems,
                 categories: categories,
                 sources: sources,
@@ -516,6 +522,17 @@ extension BackupManager {
                 }
             }
         }
+        let bookmarkTask = Task {
+            if let bookmarkItems = backup.bookmarks {
+                await CoreDataManager.shared.container.performBackgroundTask { context in
+                    CoreDataManager.shared.clearBookmarks(context: context)
+                    for item in bookmarkItems {
+                        _ = item.toObject(context: context)
+                    }
+                    try? context.save()
+                }
+            }
+        }
         let trackTask = Task {
             if let backupTrackItems = backup.trackItems {
                 let result = await CoreDataManager.shared.container.performBackgroundTask { context in
@@ -569,6 +586,7 @@ extension BackupManager {
             try await updatesTask.value
             try await sessionsTask.value
             try await vocabTask.value
+            await bookmarkTask.value
             try await trackTask.value
             try await sourceTask.value
         } catch {

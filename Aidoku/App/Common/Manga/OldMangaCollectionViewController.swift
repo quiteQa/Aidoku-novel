@@ -58,6 +58,7 @@ class OldMangaCollectionViewController: BaseCollectionViewController {
     func configure(cell: MangaGridCell, info: MangaInfo, indexPath: IndexPath) {
         cell.identifier = info.id
         cell.title = info.title
+        cell.showsMediaBadge = info.contentType.isNovelLike
 
         Task {
             await cell.loadImage(url: info.coverUrl)

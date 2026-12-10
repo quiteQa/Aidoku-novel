@@ -19,6 +19,17 @@ struct SourceIconView: View {
                 imageUrl: imageUrl,
                 iconSize: iconSize
             )
+        } else if sourceId.hasPrefix(OPDSSourceRunner.sourceKeyPrefix) {
+            Image(systemName: "books.vertical.fill")
+                .font(.system(size: iconSize * 0.45, weight: .semibold))
+                .foregroundStyle(.tint)
+                .frame(width: iconSize, height: iconSize)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.225))
+                .overlay(
+                    RoundedRectangle(cornerRadius: iconSize * 0.225)
+                        .strokeBorder(Color(uiColor: UIColor.quaternarySystemFill), lineWidth: 1)
+                )
         } else {
             let imageName = switch sourceId {
                 case LocalSourceRunner.sourceKey: "local"

@@ -17,6 +17,7 @@ struct Backup: Codable, Hashable, Identifiable, Sendable {
     var trackItems: [BackupTrackItem]?
     var readingSessions: [BackupReadingSession]?
     var vocabulary: [BackupVocabEntry]?
+    var bookmarks: [BackupBookmark]?
     var updates: [BackupUpdate]?
     var categories: [BackupCategory]?
     var sources: [BackupSource]?

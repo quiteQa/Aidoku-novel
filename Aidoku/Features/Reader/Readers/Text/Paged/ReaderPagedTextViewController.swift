@@ -30,17 +30,27 @@ class ReaderPagedTextViewController: BaseObservingViewController {
         }
     }
 
-    // Override to always return LTR for text
-    private var effectiveReadingMode: ReadingMode {
-        .ltr  // Text always reads left-to-right
+    // Effective reading mode follows writing direction:
+    // Vertical (縦書き) reads right-to-left; Horizontal reads left-to-right.
+    var writingMode: TextWritingMode {
+        let perMangaKey = "Reader.textWritingMode.\(viewModel.manga.identifier)"
+        let raw = UserDefaults.standard.string(forKey: perMangaKey)
+            ?? UserDefaults.standard.string(forKey: "Reader.textWritingMode")
+            ?? TextWritingMode.horizontal.rawValue
+        return TextWritingMode(rawValue: raw) ?? .horizontal
+    }
+
+    var effectiveReadingMode: ReadingMode {
+        writingMode == .vertical ? .rtl : .ltr
     }
 
     private let paginator = TextPaginator()
     private var pages: [TextPage] = []
     private var currentPageIndex = 0
-    private var currentCharacterOffset = 0  // Character offset for position restoration after repagination
-    private var isLoadingChapter = false  // Prevent race conditions
-    private var lastPaginationSize: CGSize = .zero  // Track size to avoid repagination loops
+    private var currentCharacterOffset = 0 // Character offset for position restoration after repagination
+    private var activeGlobalHighlightRange: NSRange?
+    private var isLoadingChapter = false // Prevent race conditions
+    private var lastPaginationSize: CGSize = .zero // Track size to avoid repagination loops
 
     /// Fixed text insets used by child page view controllers.
     /// Computed once during pagination and kept constant so text doesn't shift
@@ -113,8 +123,16 @@ class ReaderPagedTextViewController: BaseObservingViewController {
         for key in [
             "Reader.textFontSize",
             "Reader.textLineSpacing",
+            "Reader.textParagraphSpacing",
+            "Reader.textLetterSpacing",
             "Reader.textHorizontalPadding",
             "Reader.textFontFamily",
+            "Reader.textWritingMode",
+            "Reader.textWritingMode.\(viewModel.manga.identifier)",
+            "Reader.textFirstLineIndent",
+            "Reader.textAlignment",
+            "Reader.textShowRuby",
+            "Reader.textTateChuYoko",
             ReaderTextTheme.changeNotification
         ] {
             addObserver(forName: key, using: textSettingChanged)
@@ -124,12 +142,17 @@ class ReaderPagedTextViewController: BaseObservingViewController {
     private func updateTextConfig() {
         var config = PaginationConfig()
 
-        // Load settings - PaginationConfig provides the defaults
         if let fontSize = UserDefaults.standard.object(forKey: "Reader.textFontSize") as? CGFloat {
             config.fontSize = fontSize
         }
         if let lineSpacing = UserDefaults.standard.object(forKey: "Reader.textLineSpacing") as? CGFloat {
             config.lineSpacing = lineSpacing
+        }
+        if let paragraphSpacing = UserDefaults.standard.object(forKey: "Reader.textParagraphSpacing") as? CGFloat {
+            config.paragraphSpacing = paragraphSpacing
+        }
+        if let letterSpacing = UserDefaults.standard.object(forKey: "Reader.textLetterSpacing") as? CGFloat {
+            config.letterSpacing = letterSpacing
         }
         if let horizontalPadding = UserDefaults.standard.object(forKey: "Reader.textHorizontalPadding") as? CGFloat {
             config.horizontalPadding = horizontalPadding
@@ -137,8 +160,30 @@ class ReaderPagedTextViewController: BaseObservingViewController {
         if let fontFamily = UserDefaults.standard.string(forKey: "Reader.textFontFamily") {
             config.fontName = fontFamily
         }
+        config.writingMode = writingMode
+        if let indentRaw = UserDefaults.standard.string(forKey: "Reader.textFirstLineIndent"),
+            let indentMode = FirstLineIndentMode(rawValue: indentRaw)
+        {
+            config.firstLineIndentMode = indentMode
+        }
+        if let alignRaw = UserDefaults.standard.string(forKey: "Reader.textAlignment"),
+            let alignMode = NovelTextAlignment(rawValue: alignRaw)
+        {
+            config.textAlignment = alignMode
+        }
+        if UserDefaults.standard.object(forKey: "Reader.textShowRuby") != nil {
+            config.showRubyFurigana = UserDefaults.standard.bool(forKey: "Reader.textShowRuby")
+        }
+        if UserDefaults.standard.object(forKey: "Reader.textTateChuYoko") != nil {
+            config.tateChuYoko = UserDefaults.standard.bool(forKey: "Reader.textTateChuYoko")
+        }
 
         paginator.updateConfig(config)
+
+        // Sync parent slider direction with writing mode (RTL for vertical, LTR for horizontal)
+        if let readerVC = delegate as? ReaderViewController {
+            readerVC.updateTextSliderDirection(isVertical: config.writingMode == .vertical)
+        }
 
         // Repaginate with new settings
         if !pages.isEmpty {
@@ -721,14 +766,25 @@ extension ReaderPagedTextViewController: UIPageViewControllerDataSource {
 
         // Transition info page
         if let transitionVC = viewController as? ChapterTransitionViewController {
-            if transitionVC.direction == .next {
-                // "Next chapter" transition: swiping forward = trigger load
-                guard transitionVC.chapter != nil else { return nil }
-                return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+            if effectiveReadingMode == .rtl {
+                // In RTL (vertical), swiping right-to-left (after) goes backward toward previous chapter
+                if transitionVC.direction == .previous {
+                    guard transitionVC.chapter != nil else { return nil }
+                    return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+                } else {
+                    guard !pages.isEmpty else { return nil }
+                    return createPageViewController(for: pages.count - 1)
+                }
             } else {
-                // "Previous chapter" transition: swiping forward = back to first text page
-                guard !pages.isEmpty else { return nil }
-                return createPageViewController(for: 0)
+                if transitionVC.direction == .next {
+                    // "Next chapter" transition: swiping forward = trigger load
+                    guard transitionVC.chapter != nil else { return nil }
+                    return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+                } else {
+                    // "Previous chapter" transition: swiping forward = back to first text page
+                    guard !pages.isEmpty else { return nil }
+                    return createPageViewController(for: 0)
+                }
             }
         }
 
@@ -745,10 +801,17 @@ extension ReaderPagedTextViewController: UIPageViewControllerDataSource {
         if nextIndex >= 0 && nextIndex < pages.count {
             return createPageViewController(for: nextIndex)
         } else if nextIndex >= pages.count {
-            // Show chapter transition page (matching image reader style)
             return ChapterTransitionViewController(
                 direction: .next,
                 chapter: nextChapter,
+                currentChapter: chapter,
+                mangaId: viewModel.manga.identifier,
+                parentReader: self
+            )
+        } else if nextIndex < 0 {
+            return ChapterTransitionViewController(
+                direction: .previous,
+                chapter: previousChapter,
                 currentChapter: chapter,
                 mangaId: viewModel.manga.identifier,
                 parentReader: self
@@ -768,14 +831,25 @@ extension ReaderPagedTextViewController: UIPageViewControllerDataSource {
 
         // Transition info page
         if let transitionVC = viewController as? ChapterTransitionViewController {
-            if transitionVC.direction == .previous {
-                // "Previous chapter" transition: swiping backward = trigger load
-                guard transitionVC.chapter != nil else { return nil }
-                return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+            if effectiveReadingMode == .rtl {
+                // In RTL (vertical), swiping left-to-right (before) goes forward toward next chapter
+                if transitionVC.direction == .next {
+                    guard transitionVC.chapter != nil else { return nil }
+                    return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+                } else {
+                    guard !pages.isEmpty else { return nil }
+                    return createPageViewController(for: 0)
+                }
             } else {
-                // "Next chapter" transition: swiping backward = back to last text page
-                guard !pages.isEmpty else { return nil }
-                return createPageViewController(for: pages.count - 1)
+                if transitionVC.direction == .previous {
+                    // "Previous chapter" transition: swiping backward = trigger load
+                    guard transitionVC.chapter != nil else { return nil }
+                    return ChapterLoadTriggerViewController(transitionVC: transitionVC)
+                } else {
+                    // "Next chapter" transition: swiping backward = back to last text page
+                    guard !pages.isEmpty else { return nil }
+                    return createPageViewController(for: pages.count - 1)
+                }
             }
         }
 
@@ -792,10 +866,17 @@ extension ReaderPagedTextViewController: UIPageViewControllerDataSource {
         if prevIndex >= 0 && prevIndex < pages.count {
             return createPageViewController(for: prevIndex)
         } else if prevIndex < 0 {
-            // Show chapter transition page (matching image reader style)
             return ChapterTransitionViewController(
                 direction: .previous,
                 chapter: previousChapter,
+                currentChapter: chapter,
+                mangaId: viewModel.manga.identifier,
+                parentReader: self
+            )
+        } else if prevIndex >= pages.count {
+            return ChapterTransitionViewController(
+                direction: .next,
+                chapter: nextChapter,
                 currentChapter: chapter,
                 mangaId: viewModel.manga.identifier,
                 parentReader: self
@@ -811,5 +892,133 @@ extension ReaderPagedTextViewController: UIPageViewControllerDataSource {
             return doublePage.leftPage.id
         }
         return currentPageIndex
+    }
+}
+
+// MARK: - Novel Reader Inspection, Navigation & Highlights
+extension ReaderPagedTextViewController {
+    var currentChapterPlainText: String {
+        pages.map { $0.attributedContent.string }.joined()
+    }
+
+    var currentOffsetInChapter: Int {
+        currentCharacterOffset
+    }
+
+    var currentPageIndexOneBased: Int {
+        currentPageIndex + 1
+    }
+
+    var currentPageSnippet: String {
+        guard let page = pages[safe: currentPageIndex] else { return "" }
+        let cleaned = page.attributedContent.string
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
+            .replacingOccurrences(of: "\n+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(cleaned.prefix(90))
+    }
+
+    func highlightRange(forPage page: TextPage) -> NSRange? {
+        guard let global = activeGlobalHighlightRange, global.length > 0 else { return nil }
+        let pageStart = page.range.location
+        let pageEnd = pageStart + page.range.length
+        let globalEnd = global.location + global.length
+        let overlapStart = max(pageStart, global.location)
+        let overlapEnd = min(pageEnd, globalEnd)
+        guard overlapEnd > overlapStart else { return nil }
+        return NSRange(location: overlapStart - pageStart, length: overlapEnd - overlapStart)
+    }
+
+    func setActiveHighlight(globalRange: NSRange?, autoFlipPage: Bool = false) {
+        activeGlobalHighlightRange = globalRange
+
+        if autoFlipPage, let globalRange, !pages.isEmpty {
+            if let targetIdx = pages.firstIndex(where: {
+                globalRange.location >= $0.range.location
+                    && globalRange.location < $0.range.location + $0.range.length
+            }) {
+                let alignedCurrent = alignedPageIndex(currentPageIndex)
+                let visibleRange = usesDoublePages ? (alignedCurrent...min(alignedCurrent + 1, pages.count - 1)) : (alignedCurrent...alignedCurrent)
+                if !visibleRange.contains(targetIdx) {
+                    move(toPage: targetIdx, animated: true)
+                    return
+                }
+            }
+        }
+
+        // Refresh highlight directly on currently displayed page view controller
+        if let singleVC = pageViewController.viewControllers?.first as? TextSinglePageViewController {
+            singleVC.setHighlight(highlightRange(forPage: singleVC.page))
+        } else if let doubleVC = pageViewController.viewControllers?.first as? TextDoublePageViewController {
+            if let leftHighlight = highlightRange(forPage: doubleVC.leftPage) {
+                doubleVC.setHighlight(leftHighlight, onPage: doubleVC.leftPage.id)
+            } else if let rightHighlight = highlightRange(forPage: doubleVC.rightPage) {
+                doubleVC.setHighlight(rightHighlight, onPage: doubleVC.rightPage.id)
+            } else {
+                doubleVC.setHighlight(nil, onPage: -1)
+            }
+        }
+    }
+
+    func jumpToCharacterOffset(_ offset: Int, highlightLength: Int? = nil) {
+        guard !pages.isEmpty else { return }
+        let clampedOffset = max(0, offset)
+        let targetIndex = pages.lastIndex(where: { $0.range.location <= clampedOffset }) ?? 0
+        if let highlightLength, highlightLength > 0 {
+            activeGlobalHighlightRange = NSRange(location: clampedOffset, length: highlightLength)
+        } else {
+            activeGlobalHighlightRange = nil
+        }
+        move(toPage: targetIndex, animated: false)
+        currentCharacterOffset = clampedOffset
+    }
+}
+
+// MARK: - Native Zero-OCR Dictionary Lookup (Horizontal & Vertical)
+@available(iOS 18.0, *)
+extension ReaderPagedTextViewController: ReaderDictionaryReader {
+    func recognizedText(at point: CGPoint) -> TextRecognizer.Result? {
+        guard let currentVC = pageViewController.viewControllers?.first else { return nil }
+
+        let targetTextView: NovelCoreTextView?
+        if let singleVC = currentVC as? TextSinglePageViewController {
+            targetTextView = singleVC.textView
+        } else if let doubleVC = currentVC as? TextDoublePageViewController {
+            let pointInDouble = view.convert(point, to: doubleVC.view)
+            if doubleVC.firstTextView.frame.contains(pointInDouble) {
+                targetTextView = doubleVC.firstTextView
+            } else if doubleVC.secondTextView.frame.contains(pointInDouble) {
+                targetTextView = doubleVC.secondTextView
+            } else {
+                targetTextView = nil
+            }
+        } else {
+            targetTextView = nil
+        }
+
+        guard let textView = targetTextView else { return nil }
+        let localPoint = view.convert(point, to: textView)
+        guard let hit = textView.characterLookup(at: localPoint) else { return nil }
+
+        let primaryRect = textView.convert(hit.primaryCharRect, to: view)
+        let followingRects = hit.followingCharRects.map { textView.convert($0, to: view) }
+        return TextRecognizer.Result(
+            text: hit.substringFromTap,
+            fullText: hit.fullPageText,
+            charRect: primaryRect,
+            charRects: followingRects
+        )
+    }
+
+    func setDictionaryOverlayTapHandler(_ handler: ((String, String, CGRect, [CGRect]) -> Void)?) {
+        // Native text hit-testing handles taps directly without an OCR overlay layer
+    }
+
+    func setDictionaryOverlayInteractionMode(_ mode: DictionaryOverlayInteractionMode) {
+        // No OCR overlay boxes needed for native rendered text
+    }
+
+    func dismissActiveDictionaryOverlay() -> Bool {
+        false
     }
 }

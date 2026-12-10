@@ -14,6 +14,7 @@ struct MangaGridItem: View {
     let title: String
     let coverImage: String
     var bookmarked: Bool = false
+    var contentType: MediaContentType = .manga
 
     static let gradient = Gradient(
         colors: (0...24).map { offset -> Color in
@@ -43,6 +44,10 @@ struct MangaGridItem: View {
             .overlay(
                 bookmarkView,
                 alignment: .topTrailing
+            )
+            .overlay(
+                mediaTypeBadgeView,
+                alignment: .topLeading
             )
             .contentShape(RoundedRectangle(cornerRadius: 5))
             .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -76,6 +81,22 @@ struct MangaGridItem: View {
                 .foregroundStyle(.tint)
                 .frame(width: 17, height: 27, alignment: .topTrailing)
                 .padding(.trailing, 8)
+        } else {
+            EmptyView()
+        }
+    }
+
+    @ContentBuilder
+    var mediaTypeBadgeView: some View {
+        if contentType.isNovelLike {
+            Text(NSLocalizedString("NOVEL"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 5))
+                .environment(\.colorScheme, .dark)
+                .padding(5)
         } else {
             EmptyView()
         }

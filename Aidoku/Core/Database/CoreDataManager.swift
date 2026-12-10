@@ -246,6 +246,7 @@ extension CoreDataManager {
                 var shouldUpdateLibrary = false
                 var shouldUpdateHistory = false
                 let entityNames = [
+                    BookmarkObject.entity().name,
                     CategoryObject.entity().name,
                     ChapterObject.entity().name,
                     HistoryObject.entity().name,
@@ -387,6 +388,9 @@ extension CoreDataManager {
         } else if let object = object as? TrackObject {
             request = TrackObject.fetchRequest()
             request?.predicate = NSPredicate(format: "id == %@ AND trackerId == %@", object.id ?? "", object.trackerId ?? "")
+        } else if let object = object as? BookmarkObject {
+            request = BookmarkObject.fetchRequest()
+            request?.predicate = NSPredicate(format: "id == %@", object.id)
         } else {
             request = nil
         }

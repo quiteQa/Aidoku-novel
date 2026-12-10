@@ -17,7 +17,9 @@ actor LocalFileManager {
     private var lastScanTime = Date.distantPast
     private var scanTask: Task<Void, Never>?
 
-    static let allowedFileExtensions = Set(["cbz", "zip"])
+    static let allowedArchiveExtensions = Set(["cbz", "zip"])
+    static let allowedNovelExtensions = Set(["epub", "txt", "md"])
+    static let allowedFileExtensions = allowedArchiveExtensions.union(allowedNovelExtensions)
     static let allowedImageExtensions = Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "jxl"])
     static let allowedTextExtensions = Set(["txt", "md"])
     static let allowedPageExtensions = allowedImageExtensions.union(allowedTextExtensions)
@@ -54,6 +56,44 @@ extension LocalFileManager {
             return nil
         }
 
+        if pathExtension == "epub" {
+            guard let parsed = EpubParser.parse(url: url) else {
+                return nil
+            }
+            let cover = parsed.coverImage ?? NovelCoverGenerator.generateCover(
+                title: parsed.book.title,
+                author: parsed.book.authors.first
+            )
+            return ImportFileInfo(
+                url: url,
+                previewImages: [cover],
+                name: url.lastPathComponent,
+                pageCount: parsed.book.chapters.count,
+                fileType: .epub,
+                comicInfo: nil,
+                novelBook: parsed.book
+            )
+        }
+
+        if pathExtension == "txt" || pathExtension == "md" {
+            guard let book = TxtBookParser.parse(url: url) else {
+                return nil
+            }
+            let cover = NovelCoverGenerator.generateCover(
+                title: book.title,
+                author: book.authors.first
+            )
+            return ImportFileInfo(
+                url: url,
+                previewImages: [cover],
+                name: url.lastPathComponent,
+                pageCount: book.chapters.count,
+                fileType: pathExtension == "md" ? .md : .txt,
+                comicInfo: nil,
+                novelBook: book
+            )
+        }
+
         // read zip file
         let archive: Archive
         do {
@@ -84,8 +124,8 @@ extension LocalFileManager {
         }
 
         // extract the first three images for preview
-        let previewImages = pageEntries
-            .filter { LocalFileManager.allowedImageExtensions.contains($0.path.lowercased()) }
+        var previewImages = pageEntries
+            .filter { LocalFileManager.allowedImageExtensions.contains($0.path.pathExtension().lowercased()) }
             .prefix(3)
             .compactMap { entry -> PlatformImage? in
                 var imageData = Data()
@@ -101,6 +141,10 @@ extension LocalFileManager {
                     return nil
                 }
             }
+
+        if previewImages.isEmpty && pageEntries.allSatisfy({ Self.allowedTextExtensions.contains($0.path.pathExtension().lowercased()) }) {
+            previewImages = [NovelCoverGenerator.generateCover(title: url.deletingPathExtension().lastPathComponent)]
+        }
 
         let fileType = switch pathExtension {
             case "cbz": LocalFileType.cbz
@@ -130,8 +174,27 @@ extension LocalFileManager {
         return readPages(from: archiveURL)
     }
 
-    // read pages from an archive file
+    // read pages from an archive or direct text chapter file
     nonisolated func readPages(from archiveURL: URL) -> [AidokuRunner.Page] {
+        let ext = archiveURL.pathExtension.lowercased()
+        if Self.allowedTextExtensions.contains(ext) {
+            guard
+                let data = try? Data(contentsOf: archiveURL),
+                let text = TxtBookParser.decodeText(from: data),
+                !text.isEmpty
+            else {
+                return []
+            }
+            return [AidokuRunner.Page(content: .text(text))]
+        }
+        if ext == "epub" {
+            guard let parsed = EpubParser.parse(url: archiveURL) else {
+                return []
+            }
+            let combined = parsed.book.chapters.map(\.markdown).joined(separator: "\n\n---\n\n")
+            return combined.isEmpty ? [] : [AidokuRunner.Page(content: .text(combined))]
+        }
+
         let archive: Archive
         do {
             archive = try Archive(url: archiveURL, accessMode: .read)
@@ -223,8 +286,24 @@ extension LocalFileManager {
         let documentsDirectory = FileManager.default.documentDirectory
 
         // ensure the file is one we can parse
-        guard Self.allowedFileExtensions.contains(url.pathExtension.lowercased()) else {
+        let pathExtension = url.pathExtension.lowercased()
+        guard Self.allowedFileExtensions.contains(pathExtension) else {
             throw LocalFileManagerError.invalidFileType
+        }
+
+        if Self.allowedNovelExtensions.contains(pathExtension) {
+            try await uploadNovelFile(
+                from: url,
+                skipUpload: skipUpload,
+                mangaId: mangaId,
+                mangaCoverImage: mangaCoverImage,
+                mangaName: mangaName,
+                mangaDescription: mangaDescription,
+                chapterName: chapterName,
+                volume: volume,
+                chapter: chapter
+            )
+            return
         }
 
         // if the url isn't in the documents directory, we need to copy it there
@@ -398,6 +477,9 @@ extension LocalFileManager {
         } else {
             false
         }
+        let allPagesAreText = pageEntries.allSatisfy {
+            Self.allowedTextExtensions.contains($0.path.pathExtension().lowercased())
+        }
         if !hasMangaObject {
             let cover = coverURL?.toAidokuImageUrl()?.absoluteString ?? {
                 // if no cover url, try finding one in the directory
@@ -415,6 +497,7 @@ extension LocalFileManager {
                 title: mangaTitle,
                 cover: cover,
                 description: mangaDescription,
+                contentType: allPagesAreText ? .novel : .manga,
                 comicInfo: comicInfo
             )
         }
@@ -433,6 +516,194 @@ extension LocalFileManager {
             volume: volume,
             chapter: chapter,
             comicInfo: comicInfo
+        )
+    }
+
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    private func uploadNovelFile(
+        from originalURL: URL,
+        skipUpload: Bool,
+        mangaId: String?,
+        mangaCoverImage: PlatformImage?,
+        mangaName: String?,
+        mangaDescription: String?,
+        chapterName: String?,
+        volume: Float?,
+        chapter: Float?
+    ) async throws(LocalFileManagerError) {
+        let documentsDirectory = FileManager.default.documentDirectory
+        let fileManager = FileManager.default
+
+        var workingURL = originalURL
+        var shouldRemoveTemp = false
+        if !workingURL.path.contains(documentsDirectory.path) {
+            let accessGranted = workingURL.startAccessingSecurityScopedResource()
+            defer {
+                if accessGranted { workingURL.stopAccessingSecurityScopedResource() }
+            }
+            let tempURL = fileManager.temporaryDirectory.appendingPathComponent(workingURL.lastPathComponent)
+            try? fileManager.removeItem(at: tempURL)
+            do {
+                try fileManager.copyItem(at: workingURL, to: tempURL)
+            } catch {
+                throw LocalFileManagerError.fileCopyFailed
+            }
+            shouldRemoveTemp = true
+            workingURL = tempURL
+        }
+        defer {
+            if shouldRemoveTemp {
+                try? fileManager.removeItem(at: workingURL)
+            }
+        }
+
+        let ext = workingURL.pathExtension.lowercased()
+        let prelimName = mangaId ?? mangaName ?? originalURL.deletingPathExtension().lastPathComponent
+        let resolvedMangaId = prelimName.normalized
+
+        let localFolder = documentsDirectory.appendingPathComponent("Local", isDirectory: true)
+        localFolder.createDirectory()
+        let mangaFolder = localFolder.appendingPathComponent(resolvedMangaId, isDirectory: true)
+        mangaFolder.createDirectory()
+
+        // If scanLocalFiles hits an already-split single chapter .md/.txt file, register it directly
+        if skipUpload && (ext == "md" || ext == "txt") && originalURL.lastPathComponent.hasPrefix("novel_ch_") {
+            let hasSeries = await LocalFileDataManager.shared.hasSeries(id: resolvedMangaId)
+            if !hasSeries {
+                let generatedCover = NovelCoverGenerator.generateCover(title: resolvedMangaId)
+                let coverPath = mangaFolder.appendingPathComponent("cover.png")
+                if !coverPath.exists {
+                    try? generatedCover.pngData()?.write(to: coverPath)
+                }
+                await LocalFileDataManager.shared.createManga(
+                    url: mangaFolder,
+                    id: resolvedMangaId,
+                    title: mangaName ?? resolvedMangaId,
+                    cover: coverPath.toAidokuImageUrl()?.absoluteString,
+                    contentType: .novel
+                )
+            }
+            let chNum = LocalFileNameParser.getMangaChapterNumber(from: originalURL.lastPathComponent)
+                ?? await LocalFileDataManager.shared.getNextChapterNumber(series: resolvedMangaId)
+            let data = try? Data(contentsOf: workingURL)
+            let decoded = data.flatMap(TxtBookParser.decodeText) ?? ""
+            let heading = decoded.components(separatedBy: .newlines).first(where: { $0.hasPrefix("#") })?
+                .drop(while: { $0 == "#" || $0 == " " })
+            let chTitle = heading.map(String.init) ?? originalURL.deletingPathExtension().lastPathComponent
+            await LocalFileDataManager.shared.createNovelChaptersBatch(
+                mangaId: resolvedMangaId,
+                entries: [(url: originalURL, title: chTitle, volume: volume, chapter: chNum, language: nil)]
+            )
+            return
+        }
+
+        let assetsFolder = mangaFolder.appendingPathComponent(".assets", isDirectory: true)
+        let parsedBook: ParsedNovelBook
+        var parsedCover: PlatformImage?
+
+        if ext == "epub" {
+            guard let epubResult = EpubParser.parse(url: workingURL, assetsDirectory: assetsFolder) else {
+                throw LocalFileManagerError.cannotReadArchive
+            }
+            parsedBook = epubResult.book
+            parsedCover = epubResult.coverImage
+        } else {
+            guard let txtBook = TxtBookParser.parse(url: workingURL) else {
+                throw LocalFileManagerError.emptyTextContent
+            }
+            parsedBook = txtBook
+        }
+
+        guard !parsedBook.chapters.isEmpty else {
+            throw LocalFileManagerError.emptyTextContent
+        }
+
+        let finalTitle = (mangaName?.isEmpty == false ? mangaName : nil) ?? parsedBook.title
+        let finalDesc = (mangaDescription?.isEmpty == false ? mangaDescription : nil) ?? parsedBook.description
+        let coverImage = mangaCoverImage ?? parsedCover ?? NovelCoverGenerator.generateCover(
+            title: finalTitle,
+            author: parsedBook.authors.first
+        )
+
+        var coverURL: URL?
+        let targetCoverURL = mangaFolder.appendingPathComponent("cover.png")
+        if mangaCoverImage != nil || !targetCoverURL.exists {
+            try? coverImage.pngData()?.write(to: targetCoverURL)
+            coverURL = targetCoverURL
+        } else if targetCoverURL.exists {
+            coverURL = targetCoverURL
+        }
+
+        let hasSeries = await LocalFileDataManager.shared.hasSeries(id: resolvedMangaId)
+        if !hasSeries {
+            await LocalFileDataManager.shared.createManga(
+                url: mangaFolder,
+                id: resolvedMangaId,
+                title: finalTitle,
+                cover: coverURL?.toAidokuImageUrl()?.absoluteString,
+                authors: parsedBook.authors,
+                description: finalDesc,
+                tags: parsedBook.tags.isEmpty ? [NSLocalizedString("NOVEL")] : parsedBook.tags,
+                contentType: .novel
+            )
+            if parsedBook.isVerticalPreferred {
+                let identifier = MangaIdentifier(sourceKey: LocalSourceRunner.sourceKey, mangaKey: resolvedMangaId)
+                UserDefaults.standard.set("vertical", forKey: "Reader.textWritingMode.\(identifier)")
+            }
+        }
+
+        // Archive original raw file in hidden .source folder if it was placed directly into Documents/Local/<mangaId>/
+        if skipUpload && originalURL.deletingLastPathComponent().standardizedFileURL == mangaFolder.standardizedFileURL {
+            let sourceArchiveFolder = mangaFolder.appendingPathComponent(".source", isDirectory: true)
+            sourceArchiveFolder.createDirectory()
+            let archivedURL = sourceArchiveFolder.appendingPathComponent(originalURL.lastPathComponent)
+            try? fileManager.removeItem(at: archivedURL)
+            try? fileManager.moveItem(at: originalURL, to: archivedURL)
+        }
+
+        let baseChapterNumber: Float = if hasSeries {
+            await LocalFileDataManager.shared.getNextChapterNumber(series: resolvedMangaId)
+        } else {
+            1
+        }
+
+        let existingFilesCount = mangaFolder.contents.filter { $0.lastPathComponent.hasPrefix("novel_ch_") }.count
+        var batchEntries: [(url: URL, title: String, volume: Float?, chapter: Float, language: String?)] = []
+
+        for (idx, parsedChapter) in parsedBook.chapters.enumerated() {
+            let fileIndex = existingFilesCount + idx + 1
+            let fileName = String(format: "novel_ch_%04d.md", fileIndex)
+            let chapterFileURL = mangaFolder.appendingPathComponent(fileName)
+            do {
+                try parsedChapter.markdown.write(to: chapterFileURL, atomically: true, encoding: .utf8)
+            } catch {
+                throw LocalFileManagerError.fileCopyFailed
+            }
+
+            let resolvedChapterNum: Float = if parsedBook.chapters.count == 1, let chapter {
+                chapter
+            } else {
+                baseChapterNumber + Float(idx)
+            }
+            let resolvedChapterTitle: String = if parsedBook.chapters.count == 1, let chapterName, !chapterName.isEmpty {
+                chapterName
+            } else {
+                parsedChapter.title
+            }
+            let resolvedVolume = parsedBook.chapters.count == 1 ? (volume ?? parsedChapter.volumeNumber) : parsedChapter.volumeNumber
+
+            batchEntries.append((
+                url: chapterFileURL,
+                title: resolvedChapterTitle,
+                volume: resolvedVolume,
+                chapter: resolvedChapterNum,
+                language: parsedBook.language
+            ))
+        }
+
+        await LocalFileDataManager.shared.createNovelChaptersBatch(
+            mangaId: resolvedMangaId,
+            entries: batchEntries
         )
     }
 }

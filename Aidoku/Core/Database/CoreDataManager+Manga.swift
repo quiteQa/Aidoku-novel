@@ -186,4 +186,31 @@ extension CoreDataManager {
             scanlators: object?.scanlatorFilter
         )
     }
+
+    func setContentType(
+        mangaId: MangaIdentifier,
+        contentType: MediaContentType
+    ) async {
+        let didChange = await container.performBackgroundTask { context -> Bool in
+            guard let object = self.getManga(mangaId: mangaId, context: context) else {
+                return false
+            }
+            guard object.contentType != contentType.rawValue else {
+                return false
+            }
+            object.contentType = contentType.rawValue
+            do {
+                try context.save()
+                return true
+            } catch {
+                LogManager.logger.error("CoreDataManager.setContentType: \(error.localizedDescription)")
+                return false
+            }
+        }
+        if didChange {
+            await MainActor.run {
+                NotificationCenter.default.post(name: .updateLibrary, object: nil)
+            }
+        }
+    }
 }

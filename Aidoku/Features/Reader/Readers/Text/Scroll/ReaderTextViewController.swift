@@ -196,6 +196,7 @@ class ReaderTextViewController: BaseViewController {
             "Reader.textFontSize",
             "Reader.textLineSpacing",
             "Reader.textHorizontalPadding",
+            "Reader.textShowRuby",
             ReaderTextTheme.changeNotification
         ]
         for key in styleKeys {
@@ -899,5 +900,51 @@ extension ReaderTextViewController: UIScrollViewDelegate {
                 appendNextChapter()
             }
         }
+    }
+}
+
+// MARK: - Novel Reader Text Inspection & Navigation
+extension ReaderTextViewController {
+    var currentChapterPlainText: String {
+        guard let idx = currentSectionIndex, let section = sections[safe: idx] else {
+            return ""
+        }
+        return section.pages.compactMap { page -> String? in
+            if let text = page.text {
+                return RubyTextProcessor.stripRubyAnnotations(text)
+            }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+
+    var currentOffsetInChapter: Int {
+        let full = currentChapterPlainText
+        guard !full.isEmpty, let idx = currentSectionIndex else { return 0 }
+        let startY = sectionContentStartY(at: idx)
+        let height = max(1, sectionContentHeight(at: idx))
+        let ratio = min(1, max(0, (scrollView.contentOffset.y - startY) / height))
+        return Int(Double(full.utf16.count) * Double(ratio))
+    }
+
+    var currentPageSnippet: String {
+        let full = currentChapterPlainText
+        guard !full.isEmpty else { return "" }
+        let ns = full as NSString
+        let loc = min(max(0, currentOffsetInChapter), max(0, ns.length - 1))
+        let len = min(90, ns.length - loc)
+        return ns.substring(with: NSRange(location: loc, length: len))
+            .replacingOccurrences(of: "\n+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func jumpToCharacterOffset(_ offset: Int) {
+        let full = currentChapterPlainText
+        guard !full.isEmpty, let idx = currentSectionIndex else { return }
+        let ratio = CGFloat(min(max(0, offset), full.utf16.count)) / CGFloat(max(1, full.utf16.count))
+        let startY = sectionContentStartY(at: idx)
+        let height = sectionContentHeight(at: idx)
+        let maxOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        let targetY = min(maxOffset, max(0, startY + height * ratio))
+        scrollView.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
     }
 }

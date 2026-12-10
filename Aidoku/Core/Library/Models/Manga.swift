@@ -46,6 +46,24 @@ class Manga: Codable, Hashable {
     var lastChapter: Date?
     var lastRead: Date?
     var dateAdded: Date?
+    private var storedContentType: MediaContentType?
+
+    var contentType: MediaContentType {
+        get {
+            if let storedContentType, storedContentType != .manga {
+                return storedContentType
+            }
+            return MediaContentType.infer(
+                sourceKey: sourceId,
+                mangaKey: id,
+                tags: tags,
+                url: url
+            )
+        }
+        set {
+            storedContentType = newValue
+        }
+    }
 
     init(
         sourceId: String,
@@ -70,7 +88,8 @@ class Manga: Codable, Hashable {
         lastUpdatedChapters: Date? = nil,
         lastChapter: Date? = nil,
         lastRead: Date? = nil,
-        dateAdded: Date? = nil
+        dateAdded: Date? = nil,
+        contentType: MediaContentType? = nil
     ) {
         self.sourceId = sourceId
         self.id = id
@@ -95,6 +114,7 @@ class Manga: Codable, Hashable {
         self.lastChapter = lastChapter
         self.lastRead = lastRead
         self.dateAdded = dateAdded
+        self.storedContentType = contentType
     }
 
     func load(from manga: Manga) {
@@ -119,6 +139,9 @@ class Manga: Codable, Hashable {
         lastChapter = manga.lastChapter ?? lastChapter
         lastRead = manga.lastRead ?? lastRead
         dateAdded = manga.dateAdded ?? dateAdded
+        if manga.contentType != .manga {
+            contentType = manga.contentType
+        }
     }
 
     func copy(from manga: Manga) -> Manga {
@@ -145,7 +168,8 @@ class Manga: Codable, Hashable {
             lastUpdatedChapters: manga.lastUpdatedChapters ?? lastUpdatedChapters,
             lastChapter: manga.lastChapter ?? lastChapter,
             lastRead: manga.lastRead ?? lastRead,
-            dateAdded: manga.dateAdded ?? dateAdded
+            dateAdded: manga.dateAdded ?? dateAdded,
+            contentType: manga.contentType != .manga ? manga.contentType : contentType
         )
     }
 
@@ -154,7 +178,8 @@ class Manga: Codable, Hashable {
             id: identifier,
             coverUrl: coverUrl,
             title: title,
-            author: author
+            author: author,
+            contentType: contentType
         )
     }
 

@@ -19,6 +19,8 @@ struct LibrarySettings: Sendable {
             continueReadingOnReselect,
             unreadChapterBadges,
             downloadedChapterBadges,
+            mediaTypeBadges,
+            mediaScope,
             pinTitles,
             lockLibrary,
             currentCategory,
@@ -46,6 +48,8 @@ struct LibrarySettings: Sendable {
     let continueReadingOnReselect = SettingsKey<Bool>("Library.continueReadingOnReselect", default: true)
     let unreadChapterBadges = SettingsKey<Bool>("Library.unreadChapterBadges", default: true)
     let downloadedChapterBadges = SettingsKey<Bool>("Library.downloadedChapterBadges", default: true)
+    let mediaTypeBadges = SettingsKey<Bool>("Library.mediaTypeBadges", default: true)
+    let mediaScope = SettingsKey<Int>("Library.mediaScope", default: MediaFilterScope.all.rawValue)
     let pinTitles = SettingsKey<String>("Library.pinTitles", default: LibraryViewModel.PinType.none.rawValue)
     let lockLibrary = SettingsKey<Bool>("Library.lockLibrary", default: false)
 

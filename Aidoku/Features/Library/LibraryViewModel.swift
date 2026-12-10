@@ -110,11 +110,17 @@ class LibraryViewModel {
 
         static let unread = BadgeType(rawValue: 1 << 0)
         static let downloaded = BadgeType(rawValue: 1 << 1)
+        static let mediaType = BadgeType(rawValue: 1 << 2)
     }
 
     lazy var pinType: PinType = getPinType()
     lazy var sortMethod = SortMethod(rawValue: AppSettings.library.sortOption.get()) ?? .lastOpened
     lazy var sortAscending = AppSettings.library.sortAscending.get()
+    lazy var mediaScope = MediaFilterScope(rawValue: AppSettings.library.mediaScope.get()) ?? .all {
+        didSet {
+            AppSettings.library.mediaScope.set(mediaScope.rawValue)
+        }
+    }
     lazy var badgeType: BadgeType = {
         var type: BadgeType = []
         if AppSettings.library.unreadChapterBadges.get() {
@@ -122,6 +128,9 @@ class LibraryViewModel {
         }
         if AppSettings.library.downloadedChapterBadges.get() {
             type.insert(.downloaded)
+        }
+        if AppSettings.library.mediaTypeBadges.get() {
+            type.insert(.mediaType)
         }
         return type
     }()
@@ -219,6 +228,7 @@ extension LibraryViewModel {
     func loadLibrary() async {
         // handle filter groups
         let filters = self.activeFilters
+        let mediaScope = self.mediaScope
         let currentCategory = (isInUncategorizedCategory || isInRealCategory) ? self.currentCategory : nil
 
         let (
@@ -271,12 +281,18 @@ extension LibraryViewModel {
 
                 let categories = (libraryObject.categories?.allObjects as? [CategoryObject])?.map { $0.title } ?? []
 
+                let resolvedType = mangaObject.resolvedContentType
+                if !mediaScope.matches(resolvedType) {
+                    continue
+                }
+
                 let info = MangaInfo(
                     id: mangaObject.identifier,
                     coverUrl: mangaObject.cover.flatMap { URL(string: $0) },
                     title: mangaObject.title,
                     author: mangaObject.author,
-                    url: mangaObject.url.flatMap { URL(string: $0) }
+                    url: mangaObject.url.flatMap { URL(string: $0) },
+                    contentType: resolvedType
                 )
 
                 sourceKeys.insert(mangaObject.sourceId)
@@ -285,6 +301,7 @@ extension LibraryViewModel {
                 var filteredSourceKeys: Set<String> = []
                 var filteredContentRatings: Set<Int16> = []
                 var filteredCategories: Set<String> = []
+                var filteredMediaTypes: Set<MediaContentType> = []
                 for filter in filters {
                     let condition: Bool
                     switch filter.type {
@@ -333,6 +350,14 @@ extension LibraryViewModel {
                                 filteredCategories.insert(category)
                                 continue
                             }
+                        case .mediaType:
+                            guard let targetType = filter.value.flatMap(MediaContentType.init(stringValue:)) else { continue }
+                            if filter.exclude {
+                                condition = resolvedType == targetType
+                            } else {
+                                filteredMediaTypes.insert(targetType)
+                                continue
+                            }
 
                     }
                     let shouldSkip = filter.exclude ? condition : !condition
@@ -347,6 +372,9 @@ extension LibraryViewModel {
                     continue main
                 }
                 if !filteredCategories.isEmpty && !filteredCategories.contains(where: { categories.contains($0) }) {
+                    continue main
+                }
+                if !filteredMediaTypes.isEmpty && !filteredMediaTypes.contains(resolvedType) {
                     continue main
                 }
 

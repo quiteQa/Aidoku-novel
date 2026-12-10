@@ -27,13 +27,10 @@ struct ReaderSettingsView: View {
     @StateObject private var restrictOCRLanguages = UserDefaultsBool(key: AppSettings.dictionary.restrictOCRLanguages.key)
     @StateObject private var autoScroll = UserDefaultsBool(key: "Reader.autoScroll")
 
-    // All available font families on the system
-    private static let availableFonts: [String] = {
-        var fonts = UIFont.familyNames.sorted()
-        // Add "System" at the beginning for the default SF font
-        fonts.insert("System", at: 0)
-        return fonts
-    }()
+    // All available font families on the system, with recommended CJK/Japanese fonts first
+    private static let availableFonts: [String] = CJKTypographyRules.sortedFontFamilies()
+
+    @StateObject private var textWritingModeValue = UserDefaultsString(key: "Reader.textWritingMode")
 
     @Environment(\.dismiss) private var dismiss
 
@@ -63,7 +60,7 @@ struct ReaderSettingsView: View {
             List {
                 generalSection
 
-                if #available(iOS 18.0, *), reader != .text {
+                if #available(iOS 18.0, *) {
                     dictionarySection
                 }
 
@@ -585,8 +582,28 @@ extension ReaderSettingsView {
 
     @ContentBuilder
     var textSection: some View {
-        let title = String(format: NSLocalizedString("%@_EXPERIMENTAL"), NSLocalizedString("TEXT_READER"))
-        Section(title) {
+        Section(NSLocalizedString("TEXT_READER")) {
+            SettingView(
+                setting: .init(
+                    key: "Reader.textWritingMode",
+                    title: NSLocalizedString("TEXT_WRITING_MODE"),
+                    notification: .init("Reader.textWritingMode"),
+                    value: .select(.init(
+                        values: TextWritingMode.allCases.map(\.rawValue),
+                        titles: TextWritingMode.allCases.map(\.title)
+                    ))
+                ),
+                onChange: { _ in
+                    // Vertical (縦書き) uses CoreText paginated mode; auto-switch if currently scroll
+                    let mode = UserDefaults.standard.string(forKey: "Reader.textWritingMode")
+                    if mode == TextWritingMode.vertical.rawValue,
+                        UserDefaults.standard.string(forKey: "Reader.textReaderStyle") == "scroll"
+                    {
+                        UserDefaults.standard.set("paged", forKey: "Reader.textReaderStyle")
+                        NotificationCenter.default.post(name: .init("Reader.textReaderStyle"), object: nil)
+                    }
+                }
+            )
             SettingView(
                 setting: .init(
                     key: "Reader.textReaderStyle",
@@ -614,7 +631,7 @@ extension ReaderSettingsView {
                     key: "Reader.textFontSize",
                     title: NSLocalizedString("TEXT_FONT_SIZE"),
                     notification: .init("Reader.textFontSize"),
-                    value: .stepper(.init(minimumValue: 12, maximumValue: 32, stepValue: 2))
+                    value: .stepper(.init(minimumValue: 12, maximumValue: 34, stepValue: 1))
                 )
             )
             SettingView(
@@ -627,12 +644,68 @@ extension ReaderSettingsView {
             )
             SettingView(
                 setting: .init(
+                    key: "Reader.textParagraphSpacing",
+                    title: NSLocalizedString("TEXT_PARAGRAPH_SPACING"),
+                    notification: .init("Reader.textParagraphSpacing"),
+                    value: .stepper(.init(minimumValue: 0, maximumValue: 28, stepValue: 2))
+                )
+            )
+            SettingView(
+                setting: .init(
+                    key: "Reader.textLetterSpacing",
+                    title: NSLocalizedString("TEXT_LETTER_SPACING"),
+                    notification: .init("Reader.textLetterSpacing"),
+                    value: .stepper(.init(minimumValue: -1, maximumValue: 4, stepValue: 0.5))
+                )
+            )
+            SettingView(
+                setting: .init(
                     key: "Reader.textHorizontalPadding",
                     title: NSLocalizedString("TEXT_HORIZONTAL_PADDING"),
                     notification: .init("Reader.textHorizontalPadding"),
                     value: .stepper(.init(minimumValue: 8, maximumValue: 48, stepValue: 4))
                 )
             )
+            SettingView(
+                setting: .init(
+                    key: "Reader.textFirstLineIndent",
+                    title: NSLocalizedString("TEXT_FIRST_LINE_INDENT"),
+                    notification: .init("Reader.textFirstLineIndent"),
+                    value: .select(.init(
+                        values: FirstLineIndentMode.allCases.map(\.rawValue),
+                        titles: FirstLineIndentMode.allCases.map(\.title)
+                    ))
+                )
+            )
+            SettingView(
+                setting: .init(
+                    key: "Reader.textAlignment",
+                    title: NSLocalizedString("TEXT_ALIGNMENT"),
+                    notification: .init("Reader.textAlignment"),
+                    value: .select(.init(
+                        values: NovelTextAlignment.allCases.map(\.rawValue),
+                        titles: NovelTextAlignment.allCases.map(\.title)
+                    ))
+                )
+            )
+            SettingView(
+                setting: .init(
+                    key: "Reader.textShowRuby",
+                    title: NSLocalizedString("TEXT_RUBY_FURIGANA"),
+                    notification: .init("Reader.textShowRuby"),
+                    value: .toggle(.init())
+                )
+            )
+            if textWritingModeValue.value == TextWritingMode.vertical.rawValue {
+                SettingView(
+                    setting: .init(
+                        key: "Reader.textTateChuYoko",
+                        title: NSLocalizedString("TEXT_TATE_CHU_YOKO"),
+                        notification: .init("Reader.textTateChuYoko"),
+                        value: .toggle(.init())
+                    )
+                )
+            }
             SettingView(
                 setting: .init(
                     key: ReaderTextTheme.userDefaultsKey,

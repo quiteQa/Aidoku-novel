@@ -3,10 +3,11 @@
 //  Aidoku
 //
 //  Core pagination engine for breaking markdown text into discrete pages.
-//  Calculates how much text fits on each page based on available space,
-//  font settings, and line spacing.
+//  Supports Chinese & Japanese JIS X 4051 Kinsoku Shori, Ruby Furigana (CTRubyAnnotation),
+//  and both Horizontal (横書き) and Vertical (縦書き) CoreText layouts.
 //
 
+import CoreText
 import UIKit
 
 /// Represents a single page of paginated text
@@ -14,7 +15,7 @@ struct TextPage: Identifiable, Equatable {
     let id: Int
     let attributedContent: NSAttributedString
     let markdownContent: String
-    let range: NSRange  // Range in original text
+    let range: NSRange // Range in full attributed string
 
     static func == (lhs: TextPage, rhs: TextPage) -> Bool {
         lhs.id == rhs.id
@@ -27,29 +28,76 @@ struct PaginationConfig {
     var fontName: String = "System"
     var lineSpacing: CGFloat = 6
     var paragraphSpacing: CGFloat = 12
+    var letterSpacing: CGFloat = 0
     var horizontalPadding: CGFloat = 24
     var verticalPadding: CGFloat = 32
+    var writingMode: TextWritingMode = .horizontal
+    var firstLineIndentMode: FirstLineIndentMode = .autoCJK
+    var textAlignment: NovelTextAlignment = .natural
+    var showRubyFurigana = true
+    var tateChuYoko = true
 
-    var font: UIFont {
+    func resolvedFont(isJapanese: Bool = false, weight: UIFont.Weight = .regular, sizeOverride: CGFloat? = nil) -> UIFont {
+        let targetSize = sizeOverride ?? fontSize
         if fontName == "San Francisco" || fontName == "System" {
-            return UIFont.systemFont(ofSize: fontSize)
+            // In vertical mode, prefer CJK system fonts with full OpenType vert/vrt2 glyph tables
+            if writingMode == .vertical {
+                let candidates = isJapanese
+                    ? ["Hiragino Mincho ProN", "Hiragino Sans", "PingFang SC"]
+                    : ["PingFang SC", "Songti SC", "Hiragino Sans"]
+                for candidate in candidates {
+                    if let cjkFont = UIFont(name: candidate, size: targetSize) {
+                        if weight == .bold, let boldDesc = cjkFont.fontDescriptor.withSymbolicTraits(.traitBold) {
+                            return UIFont(descriptor: boldDesc, size: targetSize)
+                        }
+                        return cjkFont
+                    }
+                }
+            }
+            return UIFont.systemFont(ofSize: targetSize, weight: weight)
         }
-        return UIFont(name: fontName, size: fontSize) ?? UIFont.systemFont(ofSize: fontSize)
+        var custom = UIFont(name: fontName, size: targetSize) ?? UIFont.systemFont(ofSize: targetSize, weight: weight)
+        if weight == .bold, let boldDesc = custom.fontDescriptor.withSymbolicTraits(.traitBold) {
+            custom = UIFont(descriptor: boldDesc, size: targetSize)
+        }
+        return custom
     }
 
-    var paragraphStyle: NSParagraphStyle {
+    var font: UIFont {
+        resolvedFont()
+    }
+
+    func makeParagraphStyle(firstLineIndent: CGFloat = 0) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
         style.paragraphSpacing = paragraphSpacing
+        style.firstLineHeadIndent = firstLineIndent
+        style.alignment = textAlignment.nsTextAlignment
+        style.lineBreakStrategy = [.pushOut]
         return style
     }
 
+    var paragraphStyle: NSParagraphStyle {
+        makeParagraphStyle()
+    }
+
     var attributes: [NSAttributedString.Key: Any] {
-        [
-            .font: font,
-            .paragraphStyle: paragraphStyle,
+        baseAttributes(isJapanese: false, firstLineIndent: 0)
+    }
+
+    func baseAttributes(isJapanese: Bool, firstLineIndent: CGFloat) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: resolvedFont(isJapanese: isJapanese),
+            .paragraphStyle: makeParagraphStyle(firstLineIndent: firstLineIndent),
             .foregroundColor: ReaderTextTheme.getCurrentText()
         ]
+        if letterSpacing != 0 {
+            attrs[.kern] = letterSpacing
+        }
+        if writingMode == .vertical {
+            attrs[NSAttributedString.Key(kCTVerticalFormsAttributeName as String)] = true
+        }
+        return attrs
     }
 }
 
@@ -79,50 +127,78 @@ class TextPaginator {
     }
 
     /// Paginate markdown text into discrete pages
-    /// - Parameters:
-    ///   - markdown: The source markdown text
-    ///   - pageSize: The available page size (full screen)
-    /// - Returns: Array of TextPage objects
     func paginate(markdown: String, pageSize: CGSize) -> [TextPage] {
         self.pageSize = pageSize
-
-        // Convert markdown to attributed string
         let attributedString = markdownToAttributedString(markdown)
-
-        // Calculate content area
         let contentArea = contentSize(for: pageSize)
-
-        // Paginate the attributed string
         return paginateAttributedString(attributedString, contentSize: contentArea, originalMarkdown: markdown)
     }
 
-    /// Convert markdown to NSAttributedString using Apple's built-in CommonMark parser,
-    /// then apply custom styling (fonts, paragraph styles, list formatting) from `config`.
+    /// Build full attributed text for a markdown chapter (used by both paginator and search/TTS indexing).
+    func buildAttributedText(from markdown: String) -> NSAttributedString {
+        markdownToAttributedString(markdown)
+    }
+
+    // MARK: - Markdown + Ruby + CJK Styling
+
     private func markdownToAttributedString(_ markdown: String) -> NSAttributedString {
-        // Parse the full CommonMark document via Apple's AttributedString API
+        // Normalize raw HTML <ruby> tags into ｜Base《Ruby》 before CommonMark parsing
+        let normalizedMarkdown: String
+        if markdown.contains("<ruby") || markdown.contains("<RUBY") {
+            let htmlRubyRegex = try? NSRegularExpression(
+                pattern: #"<ruby>\s*([^<]+?)\s*(?:<rp>[^<]*</rp>\s*)?<rt>\s*([^<]+?)\s*</rt>\s*(?:<rp>[^<]*</rp>\s*)?</ruby>"#,
+                options: [.caseInsensitive]
+            )
+            normalizedMarkdown = htmlRubyRegex?.stringByReplacingMatches(
+                in: markdown,
+                range: NSRange(location: 0, length: (markdown as NSString).length),
+                withTemplate: "｜$1《$2》"
+            ) ?? markdown
+        } else {
+            normalizedMarkdown = markdown
+        }
+
+        let isJapaneseDoc = CJKTypographyRules.containsJapaneseKana(in: normalizedMarkdown)
+        let isCJKDoc = isJapaneseDoc || CJKTypographyRules.containsCJK(in: normalizedMarkdown)
+        let textColor = ReaderTextTheme.getCurrentText()
+
         guard let parsed = try? AttributedString(
-            markdown: markdown,
+            markdown: normalizedMarkdown,
             options: .init(interpretedSyntax: .full)
         ) else {
-            // Fallback: plain text with base styling
-            return NSAttributedString(string: markdown, attributes: config.attributes)
+            let fallback = NSMutableAttributedString(
+                string: normalizedMarkdown,
+                attributes: config.baseAttributes(isJapanese: isJapaneseDoc, firstLineIndent: 0)
+            )
+            RubyTextProcessor.applyRubyAnnotations(
+                to: fallback,
+                showRuby: config.showRubyFurigana,
+                textColor: textColor
+            )
+            if config.writingMode == .vertical && config.tateChuYoko {
+                applyTateChuYoko(to: fallback)
+            }
+            return fallback
         }
 
         let result = NSMutableAttributedString()
         var lastBlockIdentity: Int?
 
         for run in parsed.runs {
-            let text = String(parsed[run.range].characters)
+            var text = String(parsed[run.range].characters)
             let blockIntent = run.presentationIntent
             let inlineIntent = run.inlinePresentationIntent
             let currentIdentity = blockIntent?.components.first?.identity
+            let isNewBlock = currentIdentity != lastBlockIdentity
 
-            // Insert paragraph separator when the block changes
             if let current = currentIdentity, current != lastBlockIdentity, result.length > 0 {
-                result.append(NSAttributedString(string: "\n", attributes: config.attributes))
+                result.append(NSAttributedString(
+                    string: "\n",
+                    attributes: config.baseAttributes(isJapanese: isJapaneseDoc, firstLineIndent: 0)
+                ))
             }
 
-            // Render inline images (e.g. epub illustrations) as text attachments
+            // Render inline images (e.g. EPUB illustrations)
             if let imageURL = run.imageURL {
                 if let attachmentString = imageAttachmentString(for: imageURL) {
                     result.append(attachmentString)
@@ -131,25 +207,43 @@ class TextPaginator {
                 continue
             }
 
-            // Determine block-level attributes
-            var runAttrs = config.attributes
-            if let intent = blockIntent {
-                mergeBlockAttributes(into: &runAttrs, intent: intent)
+            let isPlainParagraph = isPlainBodyParagraph(intent: blockIntent)
 
-                // Insert list bullet/number at the start of a new list item block
-                if let current = currentIdentity, current != lastBlockIdentity {
-                    if let bulletStr = listBulletString(for: intent) {
-                        result.append(NSAttributedString(string: bulletStr, attributes: runAttrs))
-                    }
+            // When starting a new CJK body paragraph with automatic indent enabled,
+            // strip redundant leading full-width spaces (\u{3000}) to avoid 4em double indent
+            if isNewBlock && isPlainParagraph && isCJKDoc && config.firstLineIndentMode != .none {
+                var stripped = text
+                while stripped.first == "\u{3000}" {
+                    stripped.removeFirst()
+                }
+                text = stripped
+            }
+
+            let cleanSampleForIndent = RubyTextProcessor.stripRubyAnnotations(text)
+            let indentPoints: CGFloat = if isPlainParagraph {
+                CJKTypographyRules.firstLineIndent(
+                    for: cleanSampleForIndent,
+                    mode: config.firstLineIndentMode,
+                    fontSize: config.fontSize,
+                    isJapaneseDocument: isJapaneseDoc
+                )
+            } else {
+                0
+            }
+
+            var runAttrs = config.baseAttributes(isJapanese: isJapaneseDoc, firstLineIndent: indentPoints)
+            if let intent = blockIntent {
+                mergeBlockAttributes(into: &runAttrs, intent: intent, isJapanese: isJapaneseDoc)
+
+                if isNewBlock, let bulletStr = listBulletString(for: intent) {
+                    result.append(NSAttributedString(string: bulletStr, attributes: runAttrs))
                 }
             }
 
-            // Apply inline styling on top of block attributes
             if let inline = inlineIntent {
                 mergeInlineAttributes(into: &runAttrs, intent: inline)
             }
 
-            // Preserve hyperlinks
             if let link = run.link {
                 runAttrs[.link] = link
             }
@@ -158,95 +252,183 @@ class TextPaginator {
             lastBlockIdentity = currentIdentity
         }
 
+        // Convert ｜Base《Ruby》 tokens into CoreText CTRubyAnnotation attributes
+        RubyTextProcessor.applyRubyAnnotations(
+            to: result,
+            showRuby: config.showRubyFurigana,
+            textColor: textColor
+        )
+
+        // Apply Tate-chu-yoko (縦中横) for 2-character half-width numbers / !? in vertical mode
+        if config.writingMode == .vertical && config.tateChuYoko {
+            applyTateChuYoko(to: result)
+        }
+
         return result
     }
 
-    /// Build a centered text attachment for an image, scaled to fit the page
-    /// content area so pagination never produces an unfillable page.
-    private func imageAttachmentString(for url: URL) -> NSAttributedString? {
-        guard url.isFileURL, let image = UIImage(contentsOfFile: url.path) else {
-            return nil
+    private func isPlainBodyParagraph(intent: PresentationIntent?) -> Bool {
+        guard let intent else { return true }
+        for component in intent.components {
+            switch component.kind {
+                case .header, .listItem, .blockQuote, .codeBlock, .unorderedList, .orderedList:
+                    return false
+                default:
+                    continue
+            }
         }
+        return true
+    }
+
+    // MARK: - CoreText Run Delegates (Inline Images & Tate-chu-yoko)
+
+    private final class RunMetricsBox {
+        let ascent: CGFloat
+        let descent: CGFloat
+        let width: CGFloat
+
+        init(ascent: CGFloat, descent: CGFloat, width: CGFloat) {
+            self.ascent = ascent
+            self.descent = descent
+            self.width = width
+        }
+    }
+
+    private static func makeRunDelegate(ascent: CGFloat, descent: CGFloat, width: CGFloat) -> CTRunDelegate? {
+        let box = RunMetricsBox(ascent: ascent, descent: descent, width: width)
+        let retained = Unmanaged.passRetained(box).toOpaque()
+        var callbacks = CTRunDelegateCallbacks(
+            version: kCTRunDelegateCurrentVersion,
+            dealloc: { refCon in
+                Unmanaged<RunMetricsBox>.fromOpaque(refCon).release()
+            },
+            getAscent: { refCon in
+                Unmanaged<RunMetricsBox>.fromOpaque(refCon).takeUnretainedValue().ascent
+            },
+            getDescent: { refCon in
+                Unmanaged<RunMetricsBox>.fromOpaque(refCon).takeUnretainedValue().descent
+            },
+            getWidth: { refCon in
+                Unmanaged<RunMetricsBox>.fromOpaque(refCon).takeUnretainedValue().width
+            }
+        )
+        return CTRunDelegateCreate(&callbacks, retained)
+    }
+
+    private func imageAttachmentString(for url: URL) -> NSAttributedString? {
+        let image: UIImage?
+        if url.isFileURL {
+            image = UIImage(contentsOfFile: url.path)
+        } else if let data = try? Data(contentsOf: url) {
+            image = UIImage(data: data)
+        } else {
+            image = nil
+        }
+        guard let image else { return nil }
 
         let content = contentSize(for: pageSize)
-        let maxWidth = content.width > 50 ? content.width : 300
-        let maxHeight = content.height > 50 ? content.height * 0.95 : 400
+        let maxWidth = content.width > 50 ? content.width * 0.96 : 280
+        let maxHeight = content.height > 50 ? content.height * 0.88 : 380
         let scale = min(1, maxWidth / max(1, image.size.width), maxHeight / max(1, image.size.height))
-
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        attachment.bounds = CGRect(
-            x: 0,
-            y: 0,
-            width: image.size.width * scale,
-            height: image.size.height * scale
-        )
+        let displaySize = CGSize(width: floor(image.size.width * scale), height: floor(image.size.height * scale))
 
         let style = NSMutableParagraphStyle()
         style.alignment = .center
         style.paragraphSpacing = config.paragraphSpacing
 
-        let result = NSMutableAttributedString(attributedString: NSAttributedString(attachment: attachment))
-        result.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: result.length))
-        return result
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: config.font,
+            .paragraphStyle: style,
+            NovelCoreTextAttribute.inlineImage: image,
+            NovelCoreTextAttribute.inlineImageSize: NSValue(cgSize: displaySize)
+        ]
+
+        let ascent = config.writingMode == .vertical ? displaySize.width / 2 : displaySize.height
+        let descent = config.writingMode == .vertical ? displaySize.width / 2 : 0
+        let advance = config.writingMode == .vertical ? displaySize.height : displaySize.width
+        if let delegate = Self.makeRunDelegate(ascent: ascent, descent: descent, width: advance) {
+            attrs[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = delegate
+        }
+        if config.writingMode == .vertical {
+            attrs[NSAttributedString.Key(kCTVerticalFormsAttributeName as String)] = true
+        }
+
+        return NSAttributedString(string: "\u{FFFC}", attributes: attrs)
     }
 
-    // MARK: - Block Styling
+    private static let tateChuYokoRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<![0-9A-Za-z])([0-9]{2}|!\?|!!|\?!)(?![0-9A-Za-z])"#
+    )
 
-    /// Merge block-level attributes (header, list, quote, code) into the given dictionary.
+    private func applyTateChuYoko(to attributed: NSMutableAttributedString) {
+        guard let regex = Self.tateChuYokoRegex else { return }
+        let nsStr = attributed.string as NSString
+        let matches = regex.matches(in: attributed.string, range: NSRange(location: 0, length: nsStr.length))
+        guard !matches.isEmpty else { return }
+
+        for match in matches.reversed() {
+            let range = match.range
+            let token = nsStr.substring(with: range)
+            var existingAttrs = attributed.attributes(at: range.location, effectiveRange: nil)
+            let font = (existingAttrs[.font] as? UIFont) ?? config.font
+            let em = font.pointSize
+            if let delegate = Self.makeRunDelegate(ascent: em * 0.5, descent: em * 0.5, width: em) {
+                existingAttrs[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = delegate
+                existingAttrs[NovelCoreTextAttribute.tateChuYoko] = token
+                let replacement = NSAttributedString(string: "\u{FFFC}", attributes: existingAttrs)
+                attributed.replaceCharacters(in: range, with: replacement)
+            }
+        }
+    }
+
+    // MARK: - Block & Inline Styling
+
     private func mergeBlockAttributes(
         into attrs: inout [NSAttributedString.Key: Any],
-        intent: PresentationIntent
+        intent: PresentationIntent,
+        isJapanese: Bool
     ) {
         for component in intent.components {
             switch component.kind {
-            case .header(level: let level):
-                mergeHeaderAttributes(into: &attrs, level: level)
-            case .listItem:
-                mergeListItemAttributes(into: &attrs)
-            case .blockQuote:
-                mergeBlockQuoteAttributes(into: &attrs)
-            case .codeBlock:
-                mergeCodeBlockAttributes(into: &attrs)
-            default:
-                break
+                case .header(level: let level):
+                    mergeHeaderAttributes(into: &attrs, level: level, isJapanese: isJapanese)
+                case .listItem:
+                    mergeListItemAttributes(into: &attrs)
+                case .blockQuote:
+                    mergeBlockQuoteAttributes(into: &attrs)
+                case .codeBlock:
+                    mergeCodeBlockAttributes(into: &attrs)
+                default:
+                    break
             }
         }
     }
 
-    /// Merge header attributes (scaled bold font, extra spacing).
-    private func mergeHeaderAttributes(into attrs: inout [NSAttributedString.Key: Any], level: Int) {
+    private func mergeHeaderAttributes(
+        into attrs: inout [NSAttributedString.Key: Any],
+        level: Int,
+        isJapanese: Bool
+    ) {
         let sizeMultiplier: CGFloat = switch level {
-        case 1: 1.75
-        case 2: 1.5
-        case 3: 1.25
-        case 4: 1.15
-        case 5: 1.1
-        default: 1.05
+            case 1: 1.65
+            case 2: 1.4
+            case 3: 1.22
+            case 4: 1.12
+            default: 1.05
         }
 
         let headerFontSize = config.fontSize * sizeMultiplier
-        var headerFont: UIFont
-        if config.fontName == "San Francisco" || config.fontName == "System" {
-            headerFont = UIFont.systemFont(ofSize: headerFontSize, weight: .bold)
-        } else {
-            headerFont = UIFont(name: config.fontName, size: headerFontSize)
-                ?? UIFont.systemFont(ofSize: headerFontSize)
-            if let boldDescriptor = headerFont.fontDescriptor.withSymbolicTraits(.traitBold) {
-                headerFont = UIFont(descriptor: boldDescriptor, size: headerFontSize)
-            }
-        }
+        let headerFont = config.resolvedFont(isJapanese: isJapanese, weight: .bold, sizeOverride: headerFontSize)
 
         let style = NSMutableParagraphStyle()
         style.lineSpacing = config.lineSpacing
         style.paragraphSpacingBefore = config.paragraphSpacing
-        style.paragraphSpacing = config.paragraphSpacing / 2
+        style.paragraphSpacing = max(6, config.paragraphSpacing * 0.75)
 
         attrs[.font] = headerFont
         attrs[.paragraphStyle] = style
     }
 
-    /// Merge list item attributes (hanging indent, tab stops).
     private func mergeListItemAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = config.lineSpacing
@@ -258,7 +440,6 @@ class TextPaginator {
         attrs[.paragraphStyle] = style
     }
 
-    /// Return the bullet/number prefix for a list item, or nil if the intent is not a list item.
     private func listBulletString(for intent: PresentationIntent) -> String? {
         for component in intent.components {
             if case .listItem(ordinal: let ordinal) = component.kind {
@@ -269,7 +450,6 @@ class TextPaginator {
         return nil
     }
 
-    /// Merge block quote attributes (indentation, secondary color).
     private func mergeBlockQuoteAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = config.lineSpacing
@@ -278,10 +458,9 @@ class TextPaginator {
         style.paragraphSpacing = config.paragraphSpacing
 
         attrs[.paragraphStyle] = style
-        attrs[.foregroundColor] = UIColor.secondaryLabel
+        attrs[.foregroundColor] = ReaderTextTheme.getCurrentText().withAlphaComponent(0.75)
     }
 
-    /// Merge code block attributes (monospace font, indentation).
     private func mergeCodeBlockAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
         let monoFont = UIFont.monospacedSystemFont(ofSize: config.fontSize * 0.9, weight: .regular)
 
@@ -293,12 +472,9 @@ class TextPaginator {
 
         attrs[.font] = monoFont
         attrs[.paragraphStyle] = style
-        attrs[.foregroundColor] = UIColor.secondaryLabel
+        attrs[.foregroundColor] = ReaderTextTheme.getCurrentText().withAlphaComponent(0.8)
     }
 
-    // MARK: - Inline Styling
-
-    /// Merge inline attributes (bold, italic, code, strikethrough) into the given dictionary.
     private func mergeInlineAttributes(
         into attrs: inout [NSAttributedString.Key: Any],
         intent: InlinePresentationIntent
@@ -328,7 +504,8 @@ class TextPaginator {
         }
     }
 
-    /// Split attributed string into pages based on available height
+    // MARK: - CoreText Frame Pagination + CJK Kinsoku Shori
+
     private func paginateAttributedString(
         _ attributedString: NSAttributedString,
         contentSize: CGSize,
@@ -336,190 +513,170 @@ class TextPaginator {
     ) -> [TextPage] {
         var pages: [TextPage] = []
         let fullLength = attributedString.length
+
+        guard fullLength > 0 else {
+            return []
+        }
+
+        guard contentSize.width > 50 && contentSize.height > 50 else {
+            return [
+                TextPage(
+                    id: 0,
+                    attributedContent: attributedString,
+                    markdownContent: originalMarkdown,
+                    range: NSRange(location: 0, length: fullLength)
+                )
+            ]
+        }
+
+        let framesetter = CTFramesetterCreateWithAttributedString(attributedString as CFAttributedString)
+        let framePath = CGPath(rect: CGRect(origin: .zero, size: contentSize), transform: nil)
+        let frameAttrs: [CFString: Any] = if config.writingMode == .vertical {
+            [kCTFrameProgressionAttributeName: CTFrameProgression.rightToLeft.rawValue]
+        } else {
+            [:]
+        }
+
         var currentLocation = 0
         var pageIndex = 0
 
-        // Ensure we have valid content size
-        guard contentSize.width > 50 && contentSize.height > 50 else {
-            // Return entire text as single page if size is invalid
-            let page = TextPage(
-                id: 0,
-                attributedContent: attributedString,
-                markdownContent: originalMarkdown,
-                range: NSRange(location: 0, length: fullLength)
-            )
-            return [page]
-        }
-
         while currentLocation < fullLength {
-            // Create fresh text storage with remaining text
-            let remainingRange = NSRange(location: currentLocation, length: fullLength - currentLocation)
-            let remainingText = attributedString.attributedSubstring(from: remainingRange)
+            let ctFrame = CTFramesetterCreateFrame(
+                framesetter,
+                CFRange(location: currentLocation, length: 0),
+                framePath,
+                frameAttrs as CFDictionary
+            )
+            let visibleCFRange = CTFrameGetVisibleStringRange(ctFrame)
 
-            let textStorage = NSTextStorage(attributedString: remainingText)
-            let layoutManager = NSLayoutManager()
-            let textContainer = NSTextContainer(size: contentSize)
-
-            textContainer.lineFragmentPadding = 0
-            textContainer.lineBreakMode = .byWordWrapping
-
-            layoutManager.addTextContainer(textContainer)
-            textStorage.addLayoutManager(layoutManager)
-
-            // Force layout
-            layoutManager.ensureLayout(for: textContainer)
-
-            // Get the glyph range that fits in this container
-            let glyphRange = layoutManager.glyphRange(for: textContainer)
-
-            if glyphRange.length == 0 {
-                break
+            // If an oversized single attachment/line didn't fit at all, advance by at least 1 full scalar
+            let fittedLength: Int
+            if visibleCFRange.length <= 0 {
+                let nsText = attributedString.string as NSString
+                let step = (UTF16.isLeadSurrogate(nsText.character(at: currentLocation)) && currentLocation + 1 < fullLength) ? 2 : 1
+                fittedLength = min(step, fullLength - currentLocation)
+            } else {
+                fittedLength = visibleCFRange.length
             }
 
-            // Convert glyph range to character range
-            var actualGlyphRange = NSRange()
-            let characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: &actualGlyphRange)
-
-            // Adjust for the offset we're at
-            let absoluteRange = NSRange(location: currentLocation + characterRange.location, length: characterRange.length)
-
-            // Try to break at a paragraph or sentence boundary
+            let proposedRange = NSRange(location: currentLocation, length: fittedLength)
             let adjustedRange = adjustRangeToBreakPoint(
                 attributedString: attributedString,
-                proposedRange: absoluteRange
+                proposedRange: proposedRange
             )
 
-            // Extract the page content
             let pageContent = attributedString.attributedSubstring(from: adjustedRange)
-            let markdownSlice = extractMarkdownSlice(from: originalMarkdown, range: adjustedRange)
+            let markdownSlice = pageContent.string
 
-            let page = TextPage(
+            pages.append(TextPage(
                 id: pageIndex,
                 attributedContent: pageContent,
                 markdownContent: markdownSlice,
                 range: adjustedRange
-            )
-            pages.append(page)
+            ))
 
-            // Move to next page
             currentLocation = adjustedRange.location + adjustedRange.length
             pageIndex += 1
 
-            // Safety check to prevent infinite loops
-            if pageIndex > 10000 {
+            if pageIndex > 15_000 {
                 break
             }
-        }
-
-        // Ensure we have at least one page
-        if pages.isEmpty && fullLength > 0 {
-            let page = TextPage(
-                id: 0,
-                attributedContent: attributedString,
-                markdownContent: originalMarkdown,
-                range: NSRange(location: 0, length: fullLength)
-            )
-            pages.append(page)
         }
 
         return pages
     }
 
-    /// Adjust range to break at a clean boundary without wasting too much space.
-    /// Only searches the last portion of the page to keep pages consistently full.
+    /// Cleanly break at paragraph, CJK sentence, Western sentence, or word boundary,
+    /// and enforce JIS X 4051 / GB/T 15834 Kinsoku Shori across page breaks.
     private func adjustRangeToBreakPoint(
         attributedString: NSAttributedString,
         proposedRange: NSRange
     ) -> NSRange {
         let text = attributedString.string as NSString
-        let endLocation = proposedRange.location + proposedRange.length
+        let start = proposedRange.location
+        let endLocation = start + proposedRange.length
 
-        // If we're at the end of the text, use the proposed range
         if endLocation >= text.length {
             return proposedRange
         }
 
-        // Only search the last 15% of the page for clean break points.
-        // This keeps pages consistently full while still avoiding mid-word breaks.
-        let minBreakLocation = proposedRange.location + (proposedRange.length * 85) / 100
-        let searchRange = NSRange(
-            location: minBreakLocation,
-            length: endLocation - minBreakLocation
+        // First enforce Kinsoku Shori right at the exact CoreText frame cutoff
+        let kinsokuSafeEnd = CJKTypographyRules.enforceKinsokuAtPageBoundary(
+            in: text,
+            pageStart: start,
+            proposedEnd: endLocation
         )
 
-        guard searchRange.length > 0 else { return proposedRange }
+        // Search the tail 15% of the page for clean paragraph / sentence / word breaks
+        let minBreakLocation = start + (proposedRange.length * 85) / 100
+        guard kinsokuSafeEnd > minBreakLocation else {
+            return NSRange(location: start, length: max(1, kinsokuSafeEnd - start))
+        }
+        let searchRange = NSRange(location: minBreakLocation, length: kinsokuSafeEnd - minBreakLocation)
 
-        // Try to find paragraph break (newline) in the tail
-        let paragraphBreak = text.rangeOfCharacter(
-            from: CharacterSet.newlines,
-            options: .backwards,
-            range: searchRange
-        )
-
+        // 1. Paragraph break (newline)
+        let paragraphBreak = text.rangeOfCharacter(from: .newlines, options: .backwards, range: searchRange)
         if paragraphBreak.location != NSNotFound {
-            return NSRange(location: proposedRange.location, length: paragraphBreak.location - proposedRange.location + 1)
+            return NSRange(location: start, length: paragraphBreak.location - start + 1)
         }
 
-        // Try to find sentence break (. ! ?) in the tail. Only accept an ender that
-        // is followed by whitespace; otherwise tokens like "3.5", "example.com" or
-        // a closing quote after the period would be split across pages.
-        let sentenceEnders = CharacterSet(charactersIn: ".!?")
+        // 2. CJK sentence break (。！？；… plus any immediately following closing quotes 」』”）)
+        var cursor = kinsokuSafeEnd - 1
+        while cursor >= minBreakLocation {
+            if let scalar = CJKTypographyRules.scalarAt(text, index: cursor),
+                CJKTypographyRules.cjkSentenceEnders.contains(scalar)
+            {
+                var breakEnd = cursor + (scalar.value > 0xFFFF ? 2 : 1)
+                // Consume trailing closing quotes/brackets or paired ellipsis
+                while breakEnd < kinsokuSafeEnd,
+                    let nextScalar = CJKTypographyRules.scalarAt(text, index: breakEnd),
+                    CJKTypographyRules.cjkClosingQuotes.contains(nextScalar)
+                        || CJKTypographyRules.cjkSentenceEnders.contains(nextScalar)
+                {
+                    breakEnd += (nextScalar.value > 0xFFFF ? 2 : 1)
+                }
+                let finalEnd = CJKTypographyRules.enforceKinsokuAtPageBoundary(
+                    in: text,
+                    pageStart: start,
+                    proposedEnd: breakEnd
+                )
+                if finalEnd > minBreakLocation {
+                    return NSRange(location: start, length: finalEnd - start)
+                }
+            }
+            cursor -= 1
+        }
+
+        // 3. Western sentence break (. ! ?) followed by whitespace (never splits "3.5" or "example.com")
+        let westernEnders = CharacterSet(charactersIn: ".!?")
         var sentenceSearch = searchRange
         while sentenceSearch.length > 0 {
-            let sentenceBreak = text.rangeOfCharacter(
-                from: sentenceEnders,
-                options: .backwards,
-                range: sentenceSearch
-            )
+            let sentenceBreak = text.rangeOfCharacter(from: westernEnders, options: .backwards, range: sentenceSearch)
             guard sentenceBreak.location != NSNotFound else { break }
 
-            // UnicodeScalar(_: UInt16) is nil for surrogate halves (e.g. emoji);
-            // those are never whitespace, so they don't count as a break either
             let breakEnd = sentenceBreak.location + 1
-            if
-                breakEnd < text.length,
+            if breakEnd < text.length,
                 let scalar = UnicodeScalar(text.character(at: breakEnd)),
                 CharacterSet.whitespacesAndNewlines.contains(scalar)
             {
-                // Include the sentence ender and the whitespace after it
-                return NSRange(location: proposedRange.location, length: breakEnd + 1 - proposedRange.location)
+                return NSRange(location: start, length: breakEnd + 1 - start)
             }
-
-            // Keep looking for an earlier sentence ender
             sentenceSearch.length = sentenceBreak.location - sentenceSearch.location
         }
 
-        // Try to find word break (space) in the tail
-        let wordBreak = text.rangeOfCharacter(
-            from: CharacterSet.whitespaces,
-            options: .backwards,
-            range: searchRange
-        )
-
+        // 4. ASCII / Unicode whitespace word break (essential for Latin words)
+        let wordBreak = text.rangeOfCharacter(from: .whitespaces, options: .backwards, range: searchRange)
         if wordBreak.location != NSNotFound {
-            return NSRange(location: proposedRange.location, length: wordBreak.location - proposedRange.location + 1)
+            return NSRange(location: start, length: wordBreak.location - start + 1)
         }
 
-        // No good break point found, use proposed range
-        return proposedRange
-    }
-
-    /// Extract markdown slice corresponding to character range
-    private func extractMarkdownSlice(from markdown: String, range: NSRange) -> String {
-        // This is a simplified extraction - in a full implementation,
-        // we'd maintain a mapping between attributed string ranges and original markdown
-        guard let stringRange = Range(range, in: markdown) else {
-            // If range conversion fails, return empty string
-            // This can happen if markdown was transformed during attribution
-            return ""
-        }
-        return String(markdown[stringRange])
+        // 5. CJK character boundary with Kinsoku enforcement
+        return NSRange(location: start, length: max(1, kinsokuSafeEnd - start))
     }
 }
 
 // MARK: - Pagination Result
 extension TextPaginator {
-    /// Result of pagination with metadata
     struct PaginationResult {
         let pages: [TextPage]
         let totalCharacters: Int
@@ -530,7 +687,6 @@ extension TextPaginator {
         var isEmpty: Bool { pages.isEmpty }
     }
 
-    /// Paginate with full result metadata
     func paginateWithMetadata(markdown: String, pageSize: CGSize) -> PaginationResult {
         let pages = paginate(markdown: markdown, pageSize: pageSize)
         return PaginationResult(

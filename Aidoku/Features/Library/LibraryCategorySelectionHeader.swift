@@ -11,6 +11,7 @@ import UIKit
 
 protocol LibraryCategorySelectionHeaderDelegate: AnyObject {
     func optionSelected(_ indexPath: IndexPath)
+    func mediaScopeSelected(_ scope: MediaFilterScope)
 }
 
 class LibraryCategorySelectionHeader: UICollectionReusableView {
@@ -26,9 +27,20 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
     var lockedOptions: [IndexPath] = [] {
         didSet { updateMenu() }
     }
+    var showsCategoryMenu = true {
+        didSet {
+            menuButton.isHidden = !showsCategoryMenu
+        }
+    }
 
     private let titleLabel = UILabel()
     private let menuButton = UIButton(type: .roundedRect)
+    private lazy var mediaSegmentedControl: UISegmentedControl = {
+        let control = UISegmentedControl(items: MediaFilterScope.allCases.map(\.title))
+        control.selectedSegmentIndex = MediaFilterScope.all.rawValue
+        control.addTarget(self, action: #selector(mediaSegmentChanged), for: .valueChanged)
+        return control
+    }()
 
     private var selectedSection: Int = 0
     private var selectedOption: Int = 0
@@ -65,19 +77,37 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
         updateMenu()
         menuButton.showsMenuAsPrimaryAction = true
         addSubview(menuButton)
+        addSubview(mediaSegmentedControl)
     }
 
     func constrain() {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         menuButton.translatesAutoresizingMaskIntoConstraints = false
+        mediaSegmentedControl.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
 
             menuButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 5),
-            menuButton.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -4)
+            menuButton.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            menuButton.trailingAnchor.constraint(lessThanOrEqualTo: mediaSegmentedControl.leadingAnchor, constant: -8),
+
+            mediaSegmentedControl.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            mediaSegmentedControl.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            mediaSegmentedControl.heightAnchor.constraint(equalToConstant: 28)
         ])
+    }
+
+    func setMediaScope(_ scope: MediaFilterScope) {
+        if mediaSegmentedControl.selectedSegmentIndex != scope.rawValue {
+            mediaSegmentedControl.selectedSegmentIndex = scope.rawValue
+        }
+    }
+
+    @objc private func mediaSegmentChanged() {
+        guard let scope = MediaFilterScope(rawValue: mediaSegmentedControl.selectedSegmentIndex) else { return }
+        delegate?.mediaScopeSelected(scope)
     }
 
     func updateMenu() {

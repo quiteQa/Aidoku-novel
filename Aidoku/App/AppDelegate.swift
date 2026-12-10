@@ -138,11 +138,18 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 "Reader.autoScrollSpeed": 5,
                 "Reader.orientation": "device",
 
-                "Reader.textReaderStyle": "scroll",
+                "Reader.textReaderStyle": "paged",
                 "Reader.textFontFamily": "System",
                 "Reader.textFontSize": 18,
                 "Reader.textLineSpacing": 8,
+                "Reader.textParagraphSpacing": 12,
+                "Reader.textLetterSpacing": 0,
                 "Reader.textHorizontalPadding": 24,
+                "Reader.textWritingMode": TextWritingMode.horizontal.rawValue,
+                "Reader.textFirstLineIndent": FirstLineIndentMode.autoCJK.rawValue,
+                "Reader.textAlignment": NovelTextAlignment.natural.rawValue,
+                "Reader.textShowRuby": true,
+                "Reader.textTateChuYoko": true,
                 "Reader.textTheme": "default",
                 "Reader.textAppearance": "system"
             ]
@@ -599,11 +606,11 @@ extension AppDelegate {
                     )
                 }
             }
-        } else if
-            SourceManager.shared.store.localSourceInstalled
-                && LocalFileManager.allowedFileExtensions.contains(url.pathExtension.lowercased())
-        {
+        } else if LocalFileManager.allowedFileExtensions.contains(url.pathExtension.lowercased()) {
             Task {
+                if !SourceManager.shared.store.localSourceInstalled {
+                    await SourceManager.shared.createCustomSource(.local)
+                }
                 let fileInfo = await LocalFileManager.shared.loadImportFileInfo(url: url)
                 if let fileInfo {
                     navigationController?.present(

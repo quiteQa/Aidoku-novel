@@ -312,7 +312,10 @@ extension LocalFileDataManager {
         id: String,
         title: String,
         cover: String? = nil,
+        authors: [String]? = nil,
         description: String? = nil,
+        tags: [String]? = nil,
+        contentType: MediaContentType = .manga,
         viewer: AidokuRunner.Viewer = .unknown,
         comicInfo: ComicInfo? = nil
     ) {
@@ -337,12 +340,18 @@ extension LocalFileDataManager {
             detailedManga.title = title
             detailedManga.description = description ?? detailedManga.description
             object.load(from: detailedManga)
+            if contentType != .manga {
+                object.contentType = contentType.rawValue
+            }
         } else {
             object.id = id
             object.sourceId = LocalSourceRunner.sourceKey
             object.title = title
             object.cover = cover
+            object.author = authors.flatMap { $0.isEmpty ? nil : $0.joined(separator: ", ") }
             object.desc = description
+            object.tags = tags
+            object.contentType = contentType.rawValue
             object.viewer = switch viewer {
                 case .unknown: 0
                 case .rightToLeft: 1
@@ -352,6 +361,46 @@ extension LocalFileDataManager {
             }
         }
         object.fileInfo = fileInfo
+
+        try? context.save()
+    }
+
+    func createNovelChaptersBatch(
+        mangaId: String,
+        entries: [(url: URL, title: String, volume: Float?, chapter: Float, language: String?)]
+    ) {
+        let request = MangaObject.fetchRequest()
+        request.predicate = NSPredicate(format: "id == %@ AND sourceId == %@", mangaId, LocalSourceRunner.sourceKey)
+        request.fetchLimit = 1
+        guard let mangaObject = (try? context.fetch(request))?.first else { return }
+
+        if mangaObject.contentType == MediaContentType.manga.rawValue {
+            mangaObject.contentType = MediaContentType.novel.rawValue
+        }
+
+        let existingCount = mangaObject.chapters?.count ?? 0
+        for (offset, entry) in entries.enumerated() {
+            let fileInfo = LocalFileInfoObject(context: context)
+            fileInfo.path = removeDocumentsDirPrefix(from: entry.url)
+            let now = Date()
+            fileInfo.dateCreated = now
+            fileInfo.dateModified = now
+
+            let chapterObject = ChapterObject(context: context)
+            chapterObject.id = UUID().uuidString
+            chapterObject.mangaId = mangaId
+            chapterObject.sourceId = LocalSourceRunner.sourceKey
+            chapterObject.title = entry.title
+            chapterObject.volume = entry.volume.map { NSNumber(value: $0) }
+            chapterObject.chapter = NSNumber(value: entry.chapter)
+            chapterObject.lang = entry.language ?? "multi"
+            chapterObject.dateUploaded = now
+            chapterObject.manga = mangaObject
+            chapterObject.fileInfo = fileInfo
+            chapterObject.sourceOrder = -Int16(clamping: existingCount + offset + 1)
+
+            mangaObject.addToChapters(chapterObject)
+        }
 
         try? context.save()
     }

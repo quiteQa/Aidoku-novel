@@ -18,6 +18,7 @@ struct MangaInfo: Hashable, Sendable {
 
     var unread: Int = 0
     var downloads: Int = 0
+    var contentType: MediaContentType = .manga
 
     func toManga() -> Manga {
         Manga(
@@ -26,7 +27,8 @@ struct MangaInfo: Hashable, Sendable {
             title: title,
             author: author,
             coverUrl: coverUrl,
-            url: url
+            url: url,
+            contentType: contentType
         )
     }
 }

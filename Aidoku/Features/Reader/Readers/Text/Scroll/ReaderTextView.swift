@@ -66,8 +66,12 @@ struct ReaderTextView: View {
 
    var body: some View {
        if let text {
+           let showRuby = UserDefaults.standard.object(forKey: "Reader.textShowRuby") == nil
+               ? true
+               : UserDefaults.standard.bool(forKey: "Reader.textShowRuby")
+           let displayMarkdown = Self.formatScrollMarkdown(text, showRuby: showRuby)
            MarkdownView(
-               text,
+               displayMarkdown,
                fontFamily: fontFamily,
                fontSize: fontSize,
                lineSpacing: lineSpacing,
@@ -77,5 +81,21 @@ struct ReaderTextView: View {
            .frame(maxWidth: .infinity, alignment: .leading)
            .ignoresSafeArea()
        }
+   }
+
+   private static func formatScrollMarkdown(_ raw: String, showRuby: Bool) -> String {
+       guard raw.contains("《") || raw.contains("<ruby") || raw.contains("<RUBY") else {
+           return raw
+       }
+       let extracted = RubyTextProcessor.extract(from: raw)
+       guard showRuby && !extracted.spans.isEmpty else {
+           return extracted.cleanText
+       }
+       let mutable = NSMutableString(string: extracted.cleanText)
+       for span in extracted.spans.reversed() {
+           let base = mutable.substring(with: span.range)
+           mutable.replaceCharacters(in: span.range, with: "\(base)（\(span.ruby)）")
+       }
+       return mutable as String
    }
 }

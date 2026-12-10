@@ -11,7 +11,9 @@ class TextDoublePageViewController: UIViewController {
         case rtl
     }
 
+    /// The page read first (lower index). In RTL / vertical mode it's displayed on the right.
     let leftPage: TextPage
+    /// The page read second (higher index).
     let rightPage: TextPage
     let direction: Direction
     weak var parentReader: ReaderPagedTextViewController?
@@ -23,8 +25,8 @@ class TextDoublePageViewController: UIViewController {
         return sv
     }()
 
-    private lazy var leftTextView: UITextView = createTextView()
-    private lazy var rightTextView: UITextView = createTextView()
+    private(set) lazy var firstTextView = makeTextView()
+    private(set) lazy var secondTextView = makeTextView()
     private lazy var dividerView: UIView = {
         let v = UIView()
         v.backgroundColor = .separator
@@ -47,27 +49,20 @@ class TextDoublePageViewController: UIViewController {
         super.viewDidLoad()
 
         view.backgroundColor = ReaderTextTheme.getCurrentBackground()
-
+        view.addSubview(stackView)
         view.addSubview(dividerView)
+        stackView.translatesAutoresizingMaskIntoConstraints = false
         dividerView.translatesAutoresizingMaskIntoConstraints = false
 
-        view.addSubview(stackView)
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-
+        // RTL (vertical Japanese / Chinese books): first page sits on the right
         if direction == .rtl {
-            stackView.addArrangedSubview(rightTextView)
-            stackView.addArrangedSubview(leftTextView)
-            rightTextView.attributedText = rightPage.attributedContent
-            leftTextView.attributedText = leftPage.attributedContent
+            stackView.addArrangedSubview(secondTextView)
+            stackView.addArrangedSubview(firstTextView)
         } else {
-            stackView.addArrangedSubview(leftTextView)
-            stackView.addArrangedSubview(rightTextView)
-            leftTextView.attributedText = leftPage.attributedContent
-            rightTextView.attributedText = rightPage.attributedContent
+            stackView.addArrangedSubview(firstTextView)
+            stackView.addArrangedSubview(secondTextView)
         }
 
-        // Pin to view edges (not safe area) so text doesn't shift when bars hide/show.
-        // The paginator already accounts for toolbar/safe-area space via its buffer.
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: view.topAnchor),
             stackView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -79,24 +74,31 @@ class TextDoublePageViewController: UIViewController {
             dividerView.widthAnchor.constraint(equalToConstant: 1)
         ])
 
-        updateTextInsets()
+        let mode = parentReader?.writingMode ?? .horizontal
+        let insets = parentReader?.textInsets ?? .zero
+        for (tv, page) in [(firstTextView, leftPage), (secondTextView, rightPage)] {
+            tv.writingMode = mode
+            tv.textInsets = insets
+            tv.attributedText = page.attributedContent
+            tv.highlightedRange = parentReader?.highlightRange(forPage: page)
+        }
     }
 
-    /// Position text content using fixed insets from the parent reader's pagination
-    /// geometry. These never change when bars hide/show, so text stays stable.
-    private func updateTextInsets() {
-        guard let parentReader else { return }
-        let insets = parentReader.textInsets
-        leftTextView.textContainerInset = insets
-        rightTextView.textContainerInset = insets
+    func setHighlight(_ range: NSRange?, onPage pageId: Int) {
+        if pageId == leftPage.id {
+            firstTextView.highlightedRange = range
+            secondTextView.highlightedRange = nil
+        } else if pageId == rightPage.id {
+            secondTextView.highlightedRange = range
+            firstTextView.highlightedRange = nil
+        } else {
+            firstTextView.highlightedRange = nil
+            secondTextView.highlightedRange = nil
+        }
     }
 
-    private func createTextView() -> UITextView {
-        let tv = UITextView()
-        tv.isEditable = false
-        tv.isScrollEnabled = false
-        tv.isUserInteractionEnabled = false  // Let taps pass through to parent tap zones
-        tv.textContainer.lineFragmentPadding = 0  // Match paginator's layout width
+    private func makeTextView() -> NovelCoreTextView {
+        let tv = NovelCoreTextView()
         tv.backgroundColor = ReaderTextTheme.getCurrentBackground()
         return tv
     }

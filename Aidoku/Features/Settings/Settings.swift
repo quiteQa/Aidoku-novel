@@ -236,6 +236,11 @@ extension Settings {
                 value: .toggle(.init())
             ),
             .init(
+                key: AppSettings.library.mediaTypeBadges.key,
+                title: NSLocalizedString("MEDIA_TYPE_BADGES"),
+                value: .toggle(.init())
+            ),
+            .init(
                 key: AppSettings.library.pinTitles.key,
                 title: NSLocalizedString("PIN_TITLES"),
                 value: .select(.init(

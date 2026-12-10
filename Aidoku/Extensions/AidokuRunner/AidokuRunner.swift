@@ -150,6 +150,15 @@ extension AidokuRunner.Source {
 }
 
 extension AidokuRunner.Manga {
+    var inferredContentType: MediaContentType {
+        MediaContentType.infer(
+            sourceKey: sourceKey,
+            mangaKey: key,
+            tags: tags,
+            url: url
+        )
+    }
+
     func toOld() -> Manga {
         Manga(
             sourceId: sourceKey,
@@ -189,6 +198,7 @@ extension AidokuRunner.Manga {
             }(),
             updateStrategy: updateStrategy,
             nextUpdateTime: nextUpdateTime.flatMap { Date(timeIntervalSince1970: TimeInterval($0)) },
+            contentType: inferredContentType
         )
     }
 

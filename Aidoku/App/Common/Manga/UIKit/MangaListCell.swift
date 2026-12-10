@@ -17,6 +17,11 @@ class MangaListCell: UICollectionViewCell {
 
     private var isEditing = false
 
+    var showsMediaBadge: Bool {
+        get { !mediaBadgeView.isHidden }
+        set { mediaBadgeView.isHidden = !newValue }
+    }
+
     var badgeNumber: Int {
         get { badgeView.badgeNumber }
         set {
@@ -57,6 +62,28 @@ class MangaListCell: UICollectionViewCell {
         let bookmarkImageView = UIImageView()
         bookmarkImageView.contentMode = .scaleAspectFit
         return bookmarkImageView
+    }()
+
+    private lazy var mediaBadgeView: UIView = {
+        let container = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+        container.layer.cornerRadius = 4
+        container.clipsToBounds = true
+        container.isHidden = true
+
+        let label = UILabel()
+        label.text = NSLocalizedString("NOVEL")
+        label.font = .systemFont(ofSize: 9, weight: .semibold)
+        label.textColor = .white
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.contentView.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor, constant: -4),
+            label.topAnchor.constraint(equalTo: container.contentView.topAnchor, constant: 1.5),
+            label.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor, constant: -1.5)
+        ])
+        return container
     }()
 
     private lazy var titleStackView = {
@@ -108,6 +135,7 @@ class MangaListCell: UICollectionViewCell {
         selectionView.isHidden = true // not editing by default
 
         coverImageView.addSubview(bookmarkImageView)
+        coverImageView.addSubview(mediaBadgeView)
 
         titleStackView.addArrangedSubview(titleLabel)
         titleStackView.addArrangedSubview(subtitleLabel)
@@ -122,6 +150,7 @@ class MangaListCell: UICollectionViewCell {
     func constrain() {
         coverImageView.translatesAutoresizingMaskIntoConstraints = false
         bookmarkImageView.translatesAutoresizingMaskIntoConstraints = false
+        mediaBadgeView.translatesAutoresizingMaskIntoConstraints = false
         titleStackView.translatesAutoresizingMaskIntoConstraints = false
         selectionView.translatesAutoresizingMaskIntoConstraints = false
         badgeView.translatesAutoresizingMaskIntoConstraints = false
@@ -146,6 +175,9 @@ class MangaListCell: UICollectionViewCell {
             bookmarkImageView.widthAnchor.constraint(equalToConstant: 17),
             bookmarkImageView.heightAnchor.constraint(equalToConstant: 27),
 
+            mediaBadgeView.leadingAnchor.constraint(equalTo: coverImageView.leadingAnchor, constant: 4),
+            mediaBadgeView.topAnchor.constraint(equalTo: coverImageView.topAnchor, constant: 4),
+
             textTrailingConstraint!,
             titleStackView.leadingAnchor.constraint(equalTo: coverImageView.trailingAnchor, constant: 12),
             titleStackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -163,6 +195,7 @@ class MangaListCell: UICollectionViewCell {
         imageTask?.cancel()
         imageTask = nil
         setBadgeVisible(false)
+        mediaBadgeView.isHidden = true
         alpha = 1
     }
 
@@ -240,6 +273,7 @@ extension MangaListCell {
         subtitleLabel.text = manga.authors?.joined(separator: ", ")
         subtitleLabel.isHidden = subtitleLabel.text?.isEmpty ?? true
         bookmarkImageView.image = isBookmarked ? UIImage(systemName: "bookmark.fill") : nil
+        mediaBadgeView.isHidden = !manga.inferredContentType.isNovelLike
 
         if let tags = manga.tags, !tags.isEmpty {
             tagScrollView.tags = tags
@@ -258,6 +292,7 @@ extension MangaListCell {
         titleLabel.text = info.title
         subtitleLabel.text = info.author
         subtitleLabel.isHidden = subtitleLabel.text?.isEmpty ?? true
+        mediaBadgeView.isHidden = !info.contentType.isNovelLike
 
         Task {
             await loadImage(url: info.coverUrl)

@@ -821,3 +821,82 @@
 "JSON_ERROR" = "JSONエラー";
 "SOURCE_CRASHED" = "ソースがクラッシュしました";
 "DOWNLOAD_INCOMPLETE" = "不完全なダウンロード";
+
+
+// Novel & Dual-Media Support
+"NOVEL" = "小説";
+"MEDIA_TYPE" = "メディア種別";
+"MEDIA_MIXED" = "マンガ・小説";
+"MEDIA_TYPE_BADGES" = "小説バッジを表示";
+"TXT_NAME" = "テキスト (TXT)";
+"MD_NAME" = "Markdown";
+"LOCAL_FILES_NOVEL_TAGLINE" = "ローカルのマンガ・小説ファイルを読む (CBZ, EPUB, TXT, MD)";
+"IMPORT_CHAPTER_COUNT_%i" = "%i 話を検出";
+
+// OPDS Self-Hosted Source
+"OPDS" = "OPDS";
+"OPDS_TAGLINE" = "OPDS 1.x / 2.0 カタログサーバーに接続 (Calibre-Web, Kavita, Komga)";
+"OPDS_SETUP" = "OPDS 設定";
+"OPDS_INFO" = "OPDSはCalibre-Web、Kavita、Komgaなどのセルフホスト型サーバーで利用できる電子書籍・コミック配信プロトコルです。";
+"OPDS_SERVER_URL" = "OPDS フィード URL";
+"USERNAME_OPTIONAL" = "ユーザー名（任意）";
+"PASSWORD_OPTIONAL" = "パスワード（任意）";
+
+// CJK & Vertical Typography
+"TEXT_WRITING_MODE" = "組版方向";
+"TEXT_WRITING_HORIZONTAL" = "横書き";
+"TEXT_WRITING_VERTICAL" = "縦書き";
+"TEXT_FIRST_LINE_INDENT" = "行頭字下げ";
+"INDENT_AUTO_CJK" = "自動（日本語1字下げ・会話行頭揃え / 中国語2字下げ）";
+"INDENT_NONE" = "なし";
+"INDENT_1_CHAR" = "1字下げ";
+"INDENT_2_CHAR" = "2字下げ";
+"TEXT_PARAGRAPH_SPACING" = "段落間隔";
+"TEXT_LETTER_SPACING" = "字間";
+"TEXT_ALIGNMENT" = "文字揃え";
+"ALIGN_NATURAL" = "左揃え / 天付き";
+"ALIGN_JUSTIFIED" = "両端揃え";
+"TEXT_TATE_CHU_YOKO" = "縦中横（2桁の数字・感嘆符）";
+"TEXT_RUBY_FURIGANA" = "ルビ（ふりがな）を表示";
+
+// Bookmarks & In-Chapter Search
+"BOOKMARKS" = "しおり";
+"ADD_BOOKMARK" = "しおりを追加";
+"REMOVE_BOOKMARK" = "しおりを削除";
+"NO_BOOKMARKS" = "しおりがありません";
+"NO_BOOKMARKS_TEXT" = "リーダー上部のしおりアイコンをタップすると現在の位置を保存できます。";
+"CHAPTER_TOC" = "目次";
+"TEXT_SEARCH" = "本文検索";
+"TEXT_SEARCH_PLACEHOLDER" = "この章の本文を検索…";
+"TEXT_SEARCH_ALL_CHAPTERS" = "キャッシュ済みの章も検索";
+"NO_SEARCH_RESULTS" = "一致する結果がありません";
+
+// TTS Audiobook
+"TTS_LISTEN" = "音声読み上げ";
+"TTS_PLAY" = "再生";
+"TTS_PAUSE" = "一時停止";
+"TTS_STOP" = "停止";
+"TTS_RATE" = "読み上げ速度";
+"TTS_VOICE" = "音声";
+"TTS_VOICE_AUTO" = "自動（言語に合わせる）";
+"TTS_SLEEP_TIMER" = "スリープタイマー";
+"TTS_TIMER_OFF" = "オフ";
+"TTS_TIMER_15M" = "15分";
+"TTS_TIMER_30M" = "30分";
+"TTS_TIMER_60M" = "60分";
+"TTS_TIMER_END_OF_CHAPTER" = "この章の終わりまで";
+"TTS_AUTO_NEXT_CHAPTER" = "次の章を自動再生";
+
+// Apple Intelligence & System AI
+"AI_ASSISTANT" = "AI 読書アシスタント";
+"AI_SUMMARY" = "この章のあらすじ";
+"AI_CHARACTERS" = "登場人物・用語整理";
+"AI_EXPLAIN" = "文脈解説";
+"AI_ASK_PLACEHOLDER" = "この章の内容について質問…";
+"AI_SEND" = "質問";
+"AI_TRANSLATE_CHAPTER" = "システム翻訳";
+"AI_BILINGUAL_VIEW" = "対訳プレビュー";
+"AI_UNAVAILABLE_TITLE" = "Apple Intelligence を利用できません";
+"AI_UNAVAILABLE_INFO" = "オンデバイスの生成要約には Apple Intelligence が有効な iOS 26 以降のデバイスが必要です。Apple システム翻訳と自然言語解析は引き続き利用できます。";
+"AI_KEY_TERMS" = "検出された人物・キーワード";
+"AI_GENERATING" = "オンデバイスで生成中…";

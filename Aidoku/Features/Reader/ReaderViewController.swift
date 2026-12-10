@@ -42,8 +42,17 @@ class ReaderViewController: BaseObservingViewController {
         }
     }
     private var forceStartPage: Int?
+    private var pendingBookmarkOffset: Int?
+    private var shouldResumeTTSAfterChapterLoad = false
     private var currentPage = 1
     private var currentPosition: Double?
+
+    private lazy var bookmarkBarButton = UIBarButtonItem(
+        image: UIImage(systemName: "bookmark"),
+        style: .plain,
+        target: self,
+        action: #selector(toggleCurrentBookmark)
+    )
     private var sessionReadPages: Set<Int> = []
     private var sessionStartDate: Date?
     private var sessionLastInteraction: Date?
@@ -198,22 +207,7 @@ class ReaderViewController: BaseObservingViewController {
                 action: #selector(openChapterList)
             )
         ]
-        let moreButton = UIBarButtonItem(
-            image: UIImage(systemName: "safari"),
-            style: .plain,
-            target: self,
-            action: #selector(openWebView)
-        )
-        moreButton.isEnabled = chapter.url != nil
-        navigationItem.rightBarButtonItems = [
-            moreButton,
-            UIBarButtonItem(
-                image: UIImage(systemName: "textformat.size"),
-                style: .plain,
-                target: self,
-                action: #selector(openReaderSettings)
-            )
-        ]
+        updateRightNavbarButtons()
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()
@@ -655,7 +649,8 @@ extension ReaderViewController {
 
         var view = ReaderChapterListView(
             chapterList: chapterList,
-            chapter: chapter
+            chapter: chapter,
+            mangaId: manga.identifier
         )
         view.chapterSet = { [weak self] chapter in
             guard let self else { return }
@@ -664,14 +659,232 @@ extension ReaderViewController {
                 self.loadCurrentChapter()
             }
         }
+        view.bookmarkSelected = { [weak self] bookmark in
+            guard let self else { return }
+            self.jumpToBookmark(bookmark)
+        }
         present(UIHostingController(rootView: view), animated: true)
     }
 
     @objc func close() {
+        NovelSpeechManager.shared.stopAndDetach()
         Task {
             await temporaryPageStore.removeAll()
         }
         dismiss(animated: true)
+    }
+
+    private var isInTextReader: Bool {
+        reader is ReaderPagedTextViewController || reader is ReaderTextViewController
+    }
+
+    private func currentNovelTextAndOffset() -> (text: String, offset: Int, snippet: String) {
+        if let paged = reader as? ReaderPagedTextViewController {
+            return (paged.currentChapterPlainText, paged.currentOffsetInChapter, paged.currentPageSnippet)
+        }
+        if let scroll = reader as? ReaderTextViewController {
+            return (scroll.currentChapterPlainText, scroll.currentOffsetInChapter, scroll.currentPageSnippet)
+        }
+        return ("", 0, "")
+    }
+
+    func updateRightNavbarButtons() {
+        let settingsButton = UIBarButtonItem(
+            image: UIImage(systemName: "textformat.size"),
+            style: .plain,
+            target: self,
+            action: #selector(openReaderSettings)
+        )
+
+        if isInTextReader {
+            var actions: [UIAction] = [
+                UIAction(
+                    title: NSLocalizedString("TEXT_SEARCH"),
+                    image: UIImage(systemName: "magnifyingglass")
+                ) { [weak self] _ in
+                    self?.openTextSearch()
+                },
+                UIAction(
+                    title: NSLocalizedString("TTS_LISTEN"),
+                    image: UIImage(systemName: "headphones")
+                ) { [weak self] _ in
+                    self?.openTTSControls()
+                },
+                UIAction(
+                    title: NSLocalizedString("AI_ASSISTANT"),
+                    image: UIImage(systemName: "sparkles")
+                ) { [weak self] _ in
+                    self?.openAIAssistant()
+                }
+            ]
+            if chapter.url != nil {
+                actions.append(UIAction(
+                    title: NSLocalizedString("VIEW_ON_WEBSITE"),
+                    image: UIImage(systemName: "safari")
+                ) { [weak self] _ in
+                    self?.openWebView()
+                })
+            }
+            let toolsButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                menu: UIMenu(children: actions)
+            )
+            navigationItem.rightBarButtonItems = [
+                toolsButton,
+                bookmarkBarButton,
+                settingsButton
+            ]
+            refreshBookmarkIcon()
+        } else {
+            let moreButton = UIBarButtonItem(
+                image: UIImage(systemName: "safari"),
+                style: .plain,
+                target: self,
+                action: #selector(openWebView)
+            )
+            moreButton.isEnabled = chapter.url != nil
+            navigationItem.rightBarButtonItems = [
+                moreButton,
+                settingsButton
+            ]
+        }
+    }
+
+    private func refreshBookmarkIcon() {
+        guard isInTextReader else { return }
+        let (_, offset, _) = currentNovelTextAndOffset()
+        let pageIdx = currentPage
+        let mangaId = manga.identifier
+        let chapterKey = chapter.key
+        Task { @MainActor [weak self] in
+            let existing = await NovelBookmarkManager.shared.existingBookmark(
+                mangaId: mangaId,
+                chapterId: chapterKey,
+                pageIndex: pageIdx,
+                characterOffset: offset
+            )
+            self?.bookmarkBarButton.image = UIImage(systemName: existing != nil ? "bookmark.fill" : "bookmark")
+        }
+    }
+
+    @objc private func toggleCurrentBookmark() {
+        let (_, offset, snippet) = currentNovelTextAndOffset()
+        let pageIdx = currentPage
+        let mangaId = manga.identifier
+        let currentChapter = chapter
+        Task { @MainActor [weak self] in
+            let added = await NovelBookmarkManager.shared.toggleBookmark(
+                mangaId: mangaId,
+                chapter: currentChapter,
+                pageIndex: pageIdx,
+                characterOffset: offset,
+                snippet: snippet
+            )
+            self?.bookmarkBarButton.image = UIImage(systemName: added ? "bookmark.fill" : "bookmark")
+        }
+    }
+
+    private func jumpToBookmark(_ bookmark: BookmarkItem) {
+        if bookmark.chapterId == chapter.key {
+            if let paged = reader as? ReaderPagedTextViewController {
+                paged.jumpToCharacterOffset(bookmark.characterOffset)
+            } else if let scroll = reader as? ReaderTextViewController {
+                scroll.jumpToCharacterOffset(bookmark.characterOffset)
+            }
+            refreshBookmarkIcon()
+        } else if let targetChapter = chapterList.first(where: { $0.key == bookmark.chapterId }) {
+            pendingBookmarkOffset = bookmark.characterOffset
+            setChapter(targetChapter)
+            loadCurrentChapter()
+        }
+    }
+
+    private func openTextSearch() {
+        let (chapterText, _, _) = currentNovelTextAndOffset()
+        let searchView = ReaderTextSearchView(
+            chapterTitle: chapter.formattedTitle(),
+            chapterText: chapterText
+        ) { [weak self] offset, length in
+            guard let self else { return }
+            if let paged = self.reader as? ReaderPagedTextViewController {
+                paged.jumpToCharacterOffset(offset, highlightLength: length)
+            } else if let scroll = self.reader as? ReaderTextViewController {
+                scroll.jumpToCharacterOffset(offset)
+            }
+        }
+        present(UIHostingController(rootView: searchView), animated: true)
+    }
+
+    private func openTTSControls() {
+        let (chapterText, offset, _) = currentNovelTextAndOffset()
+        NovelSpeechManager.shared.onHighlightRange = { [weak self] range in
+            (self?.reader as? ReaderPagedTextViewController)?.setActiveHighlight(
+                globalRange: range,
+                autoFlipPage: range != nil
+            )
+        }
+        NovelSpeechManager.shared.onChapterFinished = { [weak self] in
+            guard let self, let nextChapter = self.getNextChapter() else { return }
+            self.shouldResumeTTSAfterChapterLoad = true
+            self.setChapter(nextChapter)
+            self.loadCurrentChapter()
+        }
+
+        let sheet = ReaderTTSControlSheet(
+            bookTitle: manga.title,
+            chapterTitle: chapter.formattedTitle(),
+            chapterText: chapterText,
+            startOffset: offset,
+            preferredLanguage: chapter.language ?? source?.languages.first
+        )
+        let hc = UIHostingController(rootView: sheet)
+        if #available(iOS 16.0, *), let presentation = hc.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        present(hc, animated: true)
+    }
+
+    private func openAIAssistant() {
+        let (chapterText, _, snippet) = currentNovelTextAndOffset()
+        let aiView = ReaderAIAssistantView(
+            bookTitle: manga.title,
+            chapterTitle: chapter.formattedTitle(),
+            chapterText: chapterText,
+            currentPageSnippet: snippet
+        )
+        let hc = UIHostingController(rootView: aiView)
+        if #available(iOS 16.0, *), let presentation = hc.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        present(hc, animated: true)
+    }
+
+    private func handlePendingNovelActionsAfterLoad() {
+        if let targetOffset = pendingBookmarkOffset {
+            pendingBookmarkOffset = nil
+            if let paged = reader as? ReaderPagedTextViewController {
+                paged.jumpToCharacterOffset(targetOffset)
+            } else if let scroll = reader as? ReaderTextViewController {
+                scroll.jumpToCharacterOffset(targetOffset)
+            }
+            refreshBookmarkIcon()
+        }
+
+        if shouldResumeTTSAfterChapterLoad {
+            shouldResumeTTSAfterChapterLoad = false
+            let (text, _, _) = currentNovelTextAndOffset()
+            if !text.isEmpty {
+                NovelSpeechManager.shared.startSpeaking(
+                    text: text,
+                    startCharacterOffset: 0,
+                    bookTitle: manga.title,
+                    chapterTitle: chapter.formattedTitle(),
+                    preferredLanguage: chapter.language ?? source?.languages.first
+                )
+            }
+        }
     }
 
     @objc func sliderMoved(_ sender: ReaderSliderView) {
@@ -749,13 +962,17 @@ extension ReaderViewController {
                     pageController = nil
                 }
             case .text:
-                // Text always reads left-to-right, regardless of manga setting
-                toolbarView.sliderView.direction = .forward
+                let perMangaMode = UserDefaults.standard.string(forKey: "Reader.textWritingMode.\(manga.identifier)")
+                let writingModeRaw = perMangaMode ?? UserDefaults.standard.string(forKey: "Reader.textWritingMode") ?? "horizontal"
+                let isVertical = writingModeRaw == TextWritingMode.vertical.rawValue
+                toolbarView.sliderView.direction = isVertical ? .backward : .forward
 
-                // Check user preference for text reader style
-                let textReaderStyle = UserDefaults.standard.string(forKey: "Reader.textReaderStyle") ?? "paged"
+                // Vertical (縦書き) uses CoreText paginated mode; otherwise honor user preference
+                let textReaderStyle = isVertical
+                    ? "paged"
+                    : (UserDefaults.standard.string(forKey: "Reader.textReaderStyle") ?? "paged")
                 if textReaderStyle == "paged" {
-                    // Kindle-like paginated experience
+                    // Kindle-like paginated experience (horizontal & vertical CoreText)
                     if !(reader is ReaderPagedTextViewController) {
                         pageController = ReaderPagedTextViewController(source: source, manga: manga)
                     } else {
@@ -788,7 +1005,12 @@ extension ReaderViewController {
         configureDictionaryOverlayTapHandler()
         updateAutoScrollButton()
         disableSwipeGestures()
+        updateRightNavbarButtons()
         updateTextThemeOverride()
+    }
+
+    func updateTextSliderDirection(isVertical: Bool) {
+        toolbarView.sliderView.direction = isVertical ? .backward : .forward
     }
 
     func updateTextThemeOverride() {
@@ -1091,6 +1313,9 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         currentPosition = position
         toolbarView.currentPage = page
         toolbarView.updateSliderPosition()
+        if isInTextReader {
+            refreshBookmarkIcon()
+        }
         // Mark as completed when reaching the last page
         // Exception: Don't mark for the pre-pagination placeholder (single text page before
         // ReaderPagedTextViewController has paginated it). Once paginated, even single-page
@@ -1133,6 +1358,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
             self.pages = pages
             toolbarView.totalPages = pages.count
             activityIndicator.stopAnimating()
+            handlePendingNovelActionsAfterLoad()
             return
         }
         self.pages = pages
@@ -1142,17 +1368,26 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
             // no pages, show error
             showLoadFailAlert()
         } else if pages.count == 1 && pages[0].isTextPage {
+            Task {
+                await CoreDataManager.shared.setContentType(mangaId: manga.identifier, contentType: .novel)
+            }
             // single text page, should switch to text reader
             if !(reader is ReaderPagedTextViewController) && !(reader is ReaderTextViewController) {
                 setReader(.text)
                 setChapter(chapter)
                 loadCurrentChapter()
             } else {
+                handlePendingNovelActionsAfterLoad()
             }
-        } else if reader is ReaderPagedTextViewController && pages.allSatisfy({ $0.isTextPage }) {
-            // Already in paginated text reader with multiple text pages (from pagination)
-            // Don't switch away - this is our internal page count update
-            // Just update the toolbar, don't reload
+        } else if pages.allSatisfy({ $0.isTextPage }) {
+            Task {
+                await CoreDataManager.shared.setContentType(mangaId: manga.identifier, contentType: .novel)
+            }
+            if !(reader is ReaderPagedTextViewController) && !(reader is ReaderTextViewController) {
+                setReader(.text)
+                setChapter(chapter)
+                loadCurrentChapter()
+            }
         } else {
             // otherwise, make sure we're not in the text reader
             if reader is ReaderTextViewController || reader is ReaderPagedTextViewController {
@@ -1254,7 +1489,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
 
         guard
             isDictionaryLongPressLookupActiveForCurrentChapter,
-            !AppSettings.dictionary.textOverlayMode.get()
+            (!AppSettings.dictionary.textOverlayMode.get() || reader is ReaderPagedTextViewController)
         else {
             return
         }
@@ -1271,7 +1506,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         guard
             #available(iOS 18.0, *),
             isDictionaryLongPressLookupActiveForCurrentChapter,
-            !AppSettings.dictionary.textOverlayMode.get(),
+            (!AppSettings.dictionary.textOverlayMode.get() || reader is ReaderPagedTextViewController),
             !dictionaryCoordinator.isPopupVisible,
             LookupEngine.shared.isReady
         else {
@@ -1356,7 +1591,7 @@ extension ReaderViewController {
 
     @objc func handleTap(_ gestureRecognizer: UITapGestureRecognizer) {
         let point = gestureRecognizer.location(in: view)
-        let overlayModeEnabled = AppSettings.dictionary.textOverlayMode.get()
+        let overlayModeEnabled = AppSettings.dictionary.textOverlayMode.get() && !(reader is ReaderPagedTextViewController)
         let singleTapLookupEnabled = isDictionarySingleTapLookupActiveForCurrentChapter
         let singleTapOCRLookupEnabled = singleTapLookupEnabled && !overlayModeEnabled
 
@@ -1513,6 +1748,14 @@ extension ReaderViewController: UIPencilInteractionDelegate {
     }
 
     private func nextPage() {
+        if let pagedText = reader as? ReaderPagedTextViewController {
+            if pagedText.effectiveReadingMode == .rtl {
+                pagedText.moveLeft()
+            } else {
+                pagedText.moveRight()
+            }
+            return
+        }
         switch readingMode {
             case .rtl: reader?.moveLeft()
             default: reader?.moveRight()
@@ -1520,6 +1763,14 @@ extension ReaderViewController: UIPencilInteractionDelegate {
     }
 
     private func previousPage() {
+        if let pagedText = reader as? ReaderPagedTextViewController {
+            if pagedText.effectiveReadingMode == .rtl {
+                pagedText.moveRight()
+            } else {
+                pagedText.moveLeft()
+            }
+            return
+        }
         switch readingMode {
             case .rtl: reader?.moveRight()
             default: reader?.moveLeft()

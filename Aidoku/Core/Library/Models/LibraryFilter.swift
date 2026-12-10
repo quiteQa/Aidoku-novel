@@ -21,6 +21,7 @@ struct LibraryFilter: Codable, Hashable {
         case source
         case contentRating
         case category
+        case mediaType
 
         var title: String {
             switch self {
@@ -32,6 +33,7 @@ struct LibraryFilter: Codable, Hashable {
                 case .source: NSLocalizedString("SOURCES")
                 case .contentRating: NSLocalizedString("CONTENT_RATING")
                 case .category: NSLocalizedString("CATEGORY")
+                case .mediaType: NSLocalizedString("MEDIA_TYPE")
             }
         }
 
@@ -45,6 +47,7 @@ struct LibraryFilter: Codable, Hashable {
                 case .source: "globe"
                 case .contentRating: "exclamationmark.triangle.fill"
                 case .category: "folder"
+                case .mediaType: "books.vertical"
             }
         }
 
@@ -55,7 +58,7 @@ struct LibraryFilter: Codable, Hashable {
         var isAvailable: Bool {
             switch self {
                 case .tracking: TrackerManager.hasAvailableTrackers
-                case .source, .contentRating, .category: false // needs custom handling
+                case .source, .contentRating, .category, .mediaType: false // needs custom handling
                 default: true
             }
         }

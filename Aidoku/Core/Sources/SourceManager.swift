@@ -585,6 +585,7 @@ extension SourceManager {
         case komga(ServerConfig)
         case kavita(ServerConfig)
         case suwayomi(ServerConfig)
+        case opds(ServerConfig)
 
         struct ServerConfig {
             let name: String
@@ -602,7 +603,7 @@ extension SourceManager {
                 config = CustomSourceConfig.local
             case .demo:
                 config = CustomSourceConfig.demo
-            case .komga(let serverConfig), .kavita(let serverConfig), .suwayomi(let serverConfig):
+            case .komga(let serverConfig), .kavita(let serverConfig), .suwayomi(let serverConfig), .opds(let serverConfig):
                 let name = serverConfig.name
                 let server = serverConfig.server
                 let username = serverConfig.username
@@ -612,6 +613,7 @@ extension SourceManager {
                     case .komga: KomgaSourceRunner.sourceKeyPrefix
                     case .kavita: KavitaSourceRunner.sourceKeyPrefix
                     case .suwayomi: SuwayomiSourceRunner.sourceKeyPrefix
+                    case .opds: OPDSSourceRunner.sourceKeyPrefix
                     case .local, .demo: unreachable()
                 }
                 let nameEncoded = name.lowercased().replacingOccurrences(of: " ", with: "-")
@@ -629,6 +631,7 @@ extension SourceManager {
                     case .komga: CustomSourceConfig.komga(configValues)
                     case .kavita: CustomSourceConfig.kavita(configValues)
                     case .suwayomi: CustomSourceConfig.suwayomi(configValues)
+                    case .opds: CustomSourceConfig.opds(configValues)
                     case .local, .demo: unreachable()
                 }
 

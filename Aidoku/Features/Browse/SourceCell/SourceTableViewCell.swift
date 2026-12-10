@@ -31,6 +31,8 @@ class SourceTableViewCell: UITableViewCell {
     private let versionLabel = UILabel()
     private let badgeView = UIView()
     private let badgeLabel = UILabel()
+    private let mediaBadgeView = UIView()
+    private let mediaBadgeLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let separator = UIView()
     private let warningButton = UIButton()
@@ -102,6 +104,18 @@ class SourceTableViewCell: UITableViewCell {
         badgeView.addSubview(badgeLabel)
         titleStack.addArrangedSubview(badgeView)
 
+        mediaBadgeView.backgroundColor = .tintColor.withAlphaComponent(0.16)
+        mediaBadgeView.layer.cornerRadius = 6
+        mediaBadgeView.layer.cornerCurve = .continuous
+        mediaBadgeView.isHidden = true
+
+        mediaBadgeLabel.textColor = .tintColor
+        mediaBadgeLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        mediaBadgeLabel.textAlignment = .center
+        mediaBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        mediaBadgeView.addSubview(mediaBadgeLabel)
+        titleStack.addArrangedSubview(mediaBadgeView)
+
         subtitleLabel.font = titleLabel.font
         subtitleLabel.textColor = .secondaryLabel
         labelStack.addArrangedSubview(subtitleLabel)
@@ -137,6 +151,11 @@ class SourceTableViewCell: UITableViewCell {
             badgeLabel.centerXAnchor.constraint(equalTo: badgeView.centerXAnchor),
             badgeView.widthAnchor.constraint(equalTo: badgeLabel.widthAnchor, constant: 10),
             badgeView.heightAnchor.constraint(equalTo: badgeLabel.heightAnchor, constant: 4),
+
+            mediaBadgeLabel.centerYAnchor.constraint(equalTo: mediaBadgeView.centerYAnchor),
+            mediaBadgeLabel.centerXAnchor.constraint(equalTo: mediaBadgeView.centerXAnchor),
+            mediaBadgeView.widthAnchor.constraint(equalTo: mediaBadgeLabel.widthAnchor, constant: 10),
+            mediaBadgeView.heightAnchor.constraint(equalTo: mediaBadgeLabel.heightAnchor, constant: 4),
 
             warningButton.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor, constant: -6),
             warningButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -180,6 +199,13 @@ class SourceTableViewCell: UITableViewCell {
         titleLabel.text = info.name
         versionLabel.text = "v" + String(info.version)
         badgeView.isHidden = info.contentRating != .primarilyNsfw
+        let mediaType = info.inferredMediaType
+        if mediaType == .novel || mediaType == .mixed {
+            mediaBadgeLabel.text = mediaType.title
+            mediaBadgeView.isHidden = false
+        } else {
+            mediaBadgeView.isHidden = true
+        }
         subtitleLabel.text = SourceLanguage.displayName(for: SourceLanguage.primaryCode(for: info.languages))
 
         warningButton.isHidden = !info.external || info.externalInfo != nil
@@ -207,8 +233,12 @@ class SourceTableViewCell: UITableViewCell {
                     iconView.image = UIImage.kavita
                 case let x where x.hasPrefix(SuwayomiSourceRunner.sourceKeyPrefix):
                     iconView.image = UIImage.suwayomi
+                case let x where x.hasPrefix(OPDSSourceRunner.sourceKeyPrefix):
+                    iconView.image = UIImage(systemName: "books.vertical.fill")
+                    iconView.contentMode = .center
+                    iconView.backgroundColor = .secondarySystemBackground
                 default:
-                    break
+                    iconView.contentMode = .scaleAspectFill
             }
         }
     }

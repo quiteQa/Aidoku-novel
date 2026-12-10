@@ -57,6 +57,37 @@ struct FilterGroupCreateView: View {
                     }
 
                     DisclosureGroup {
+                        ForEach(MediaContentType.allCases, id: \.self) { mediaType in
+                            let state = filterState(for: .mediaType, value: mediaType.stringValue)
+                            Button {
+                                toggleFilter(method: .mediaType, value: mediaType.stringValue)
+                            } label: {
+                                HStack {
+                                    Image(systemName: mediaType.systemImageName)
+                                        .frame(minWidth: 24)
+                                        .foregroundStyle(.secondary)
+                                    Text(mediaType.title)
+                                    Spacer()
+                                    switch state {
+                                        case .included: Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        case .excluded: Image(systemName: "xmark").foregroundStyle(.tint)
+                                        case .none: EmptyView()
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: LibraryFilter.FilterMethod.mediaType.systemImageName)
+                                .frame(minWidth: 30)
+                                .foregroundStyle(.tint)
+                            Text(LibraryFilter.FilterMethod.mediaType.title)
+                            Spacer()
+                        }
+                    }
+
+                    DisclosureGroup {
                         ForEach(MangaContentRating.allCases, id: \.self) { rating in
                             let state = filterState(for: .contentRating, value: rating.stringValue)
                             Button {

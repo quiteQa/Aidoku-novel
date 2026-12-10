@@ -837,3 +837,82 @@
 "AUTO_SCROLL_POSITION" = "自动滚动位置";
 "POSITION_LEFT" = "左";
 "POSITION_RIGHT" = "右";
+
+
+// Novel & Dual-Media Support
+"NOVEL" = "小说";
+"MEDIA_TYPE" = "内容类型";
+"MEDIA_MIXED" = "漫画与小说";
+"MEDIA_TYPE_BADGES" = "小说类型角标";
+"TXT_NAME" = "TXT 文本";
+"MD_NAME" = "Markdown";
+"LOCAL_FILES_NOVEL_TAGLINE" = "阅读本地漫画与小说文件（CBZ、EPUB、TXT、MD）";
+"IMPORT_CHAPTER_COUNT_%i" = "已识别 %i 个章节";
+
+// OPDS Self-Hosted Source
+"OPDS" = "OPDS 书库";
+"OPDS_TAGLINE" = "连接 OPDS 1.x / 2.0 服务（Calibre-Web、Kavita、Komga 等）";
+"OPDS_SETUP" = "OPDS 设置";
+"OPDS_INFO" = "OPDS 是通用的电子书与漫画目录订阅协议，支持 Calibre-Web、Kavita、Komga 等自建书库服务。";
+"OPDS_SERVER_URL" = "OPDS 订阅地址";
+"USERNAME_OPTIONAL" = "用户名（可选）";
+"PASSWORD_OPTIONAL" = "密码（可选）";
+
+// CJK & Vertical Typography
+"TEXT_WRITING_MODE" = "排版方向";
+"TEXT_WRITING_HORIZONTAL" = "横排（横書き）";
+"TEXT_WRITING_VERTICAL" = "竖排（縦書き）";
+"TEXT_FIRST_LINE_INDENT" = "首行缩进";
+"INDENT_AUTO_CJK" = "智能（中文2字 / 日文1字对话顶格）";
+"INDENT_NONE" = "无缩进";
+"INDENT_1_CHAR" = "1 字符";
+"INDENT_2_CHAR" = "2 字符";
+"TEXT_PARAGRAPH_SPACING" = "段落间距";
+"TEXT_LETTER_SPACING" = "字间距";
+"TEXT_ALIGNMENT" = "对齐方式";
+"ALIGN_NATURAL" = "自然对齐";
+"ALIGN_JUSTIFIED" = "两端对齐";
+"TEXT_TATE_CHU_YOKO" = "竖排纵中横（两位数字/感叹号横置）";
+"TEXT_RUBY_FURIGANA" = "显示振假名注音（ルビ）";
+
+// Bookmarks & In-Chapter Search
+"BOOKMARKS" = "书签";
+"ADD_BOOKMARK" = "添加书签";
+"REMOVE_BOOKMARK" = "移除书签";
+"NO_BOOKMARKS" = "暂无书签";
+"NO_BOOKMARKS_TEXT" = "在阅读器顶栏点击书签按钮即可记录当前位置。";
+"CHAPTER_TOC" = "目录";
+"TEXT_SEARCH" = "正文搜索";
+"TEXT_SEARCH_PLACEHOLDER" = "搜索本章正文…";
+"TEXT_SEARCH_ALL_CHAPTERS" = "跨缓存章节搜索";
+"NO_SEARCH_RESULTS" = "未找到匹配内容";
+
+// TTS Audiobook
+"TTS_LISTEN" = "听书朗读";
+"TTS_PLAY" = "播放";
+"TTS_PAUSE" = "暂停";
+"TTS_STOP" = "停止";
+"TTS_RATE" = "朗读语速";
+"TTS_VOICE" = "发音人";
+"TTS_VOICE_AUTO" = "自动匹配语言";
+"TTS_SLEEP_TIMER" = "定时关闭";
+"TTS_TIMER_OFF" = "不开启";
+"TTS_TIMER_15M" = "15 分钟";
+"TTS_TIMER_30M" = "30 分钟";
+"TTS_TIMER_60M" = "60 分钟";
+"TTS_TIMER_END_OF_CHAPTER" = "播完本章";
+"TTS_AUTO_NEXT_CHAPTER" = "自动连播下一章";
+
+// Apple Intelligence & System AI
+"AI_ASSISTANT" = "AI 阅读助手";
+"AI_SUMMARY" = "本章剧情摘要";
+"AI_CHARACTERS" = "出场人物与设定";
+"AI_EXPLAIN" = "语境解析";
+"AI_ASK_PLACEHOLDER" = "向端侧 AI 提问本章内容…";
+"AI_SEND" = "提问";
+"AI_TRANSLATE_CHAPTER" = "系统翻译";
+"AI_BILINGUAL_VIEW" = "翻译对照";
+"AI_UNAVAILABLE_TITLE" = "Apple 智能暂不可用";
+"AI_UNAVAILABLE_INFO" = "端侧生成式剧情摘要需要支持并开启 Apple Intelligence 的 iOS 26+ 设备。你仍可直接使用下方的 Apple 系统翻译与自然语言实体识别能力。";
+"AI_KEY_TERMS" = "识别到的人物与词汇";
+"AI_GENERATING" = "端侧思考生成中…";

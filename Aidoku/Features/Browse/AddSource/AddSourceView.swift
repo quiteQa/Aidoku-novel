@@ -20,10 +20,12 @@ struct AddSourceView: View {
     @State private var importing = false
     @State private var searching = false
     @State private var searchText = ""
+    @State private var mediaScope: MediaFilterScope = .all
     @State private var showLocalSetup = false
     @State private var showKomgaSetup = false
     @State private var showKavitaSetup = false
     @State private var showSuwayomiSetup = false
+    @State private var showOPDSSetup = false
     @State private var showImportFailAlert = false
 
     @State private var searchFocused: Bool? = false
@@ -79,10 +81,11 @@ struct AddSourceView: View {
                             )
                         }
                     } else {
+                        let scopeFiltered = externalSources.filter { mediaScope.matches($0.inferredMediaType) }
                         let filteredSources = if searchText.isEmpty {
-                            externalSources
+                            scopeFiltered
                         } else {
-                            externalSources.filter {
+                            scopeFiltered.filter {
                                 let fields: [String] = [$0.name.lowercased()]
                                     + $0.altNames.map({ $0.lowercased() })
                                     + $0.urls.map({ $0.lowercased() })
@@ -115,17 +118,28 @@ struct AddSourceView: View {
                         }
                     }
                 } header: {
-                    HStack {
-                        Text(NSLocalizedString("EXTERNAL_SOURCES"))
-                        Spacer()
-                        if !externalSources.isEmpty, !searching {
-                            Button {
-                                searching = true
-                                searchFocused = true
-                            } label: {
-                                Image(systemName: "magnifyingglass")
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(NSLocalizedString("EXTERNAL_SOURCES"))
+                            Spacer()
+                            if !externalSources.isEmpty, !searching {
+                                Button {
+                                    searching = true
+                                    searchFocused = true
+                                } label: {
+                                    Image(systemName: "magnifyingglass")
+                                }
+                                .controlSize(.small)
                             }
-                            .controlSize(.small)
+                        }
+                        if !externalSources.isEmpty {
+                            Picker(NSLocalizedString("MEDIA_TYPE"), selection: $mediaScope) {
+                                ForEach(MediaFilterScope.allCases, id: \.self) { scope in
+                                    Text(scope.title).tag(scope)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .textCase(nil)
                         }
                     }
                 }
@@ -243,7 +257,7 @@ struct AddSourceView: View {
                         version: 1,
                         contentRating: .safe
                     ),
-                    subtitle: NSLocalizedString("LOCAL_FILES_TAGLINE"),
+                    subtitle: NSLocalizedString("LOCAL_FILES_NOVEL_TAGLINE"),
                     onGet: {
                         showLocalSetup = true
                         return true
@@ -299,6 +313,22 @@ struct AddSourceView: View {
                 }
             )
             .background(NavigationLink("", destination: SuwayomiSetupView(), isActive: $showSuwayomiSetup).hidden())
+
+            ExternalSourceTableCell(
+                source: .init(
+                    sourceId: "opds",
+                    name: NSLocalizedString("OPDS"),
+                    languages: ["multi"],
+                    version: 1,
+                    contentRating: .safe
+                ),
+                subtitle: NSLocalizedString("OPDS_TAGLINE"),
+                onGet: {
+                    showOPDSSetup = true
+                    return true
+                }
+            )
+            .background(NavigationLink("", destination: OPDSSetupView(), isActive: $showOPDSSetup).hidden())
         }
     }
 

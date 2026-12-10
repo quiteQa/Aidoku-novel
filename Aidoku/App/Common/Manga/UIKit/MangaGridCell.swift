@@ -28,6 +28,16 @@ class MangaGridCell: UICollectionViewCell {
         }
         set {
             bookmarkView.isHidden = !newValue
+            updateMediaBadgeTrailingConstraint()
+        }
+    }
+
+    var showsMediaBadge: Bool {
+        get {
+            !mediaBadgeView.isHidden
+        }
+        set {
+            mediaBadgeView.isHidden = !newValue
         }
     }
 
@@ -48,6 +58,28 @@ class MangaGridCell: UICollectionViewCell {
     private lazy var badgeView = DoubleBadgeView()
 
     private let bookmarkView = UIImageView()
+    private lazy var mediaBadgeView: UIView = {
+        let container = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
+        container.layer.cornerRadius = 5
+        container.clipsToBounds = true
+        container.isHidden = true
+
+        let label = UILabel()
+        label.text = NSLocalizedString("NOVEL")
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .white
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.contentView.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor, constant: 5),
+            label.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor, constant: -5),
+            label.topAnchor.constraint(equalTo: container.contentView.topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor, constant: -2)
+        ])
+        return container
+    }()
+    private var mediaBadgeTrailingConstraint: NSLayoutConstraint?
     private let highlightView = UIView()
 
     private var url: String?
@@ -112,6 +144,7 @@ class MangaGridCell: UICollectionViewCell {
         bookmarkView.image = UIImage(named: "bookmark")
         bookmarkView.contentMode = .scaleAspectFit
         contentView.addSubview(bookmarkView)
+        contentView.addSubview(mediaBadgeView)
 
         highlightView.alpha = 0
         highlightView.backgroundColor = UIColor(white: 0, alpha: 0.5)
@@ -130,6 +163,7 @@ class MangaGridCell: UICollectionViewCell {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeView.translatesAutoresizingMaskIntoConstraints = false
         bookmarkView.translatesAutoresizingMaskIntoConstraints = false
+        mediaBadgeView.translatesAutoresizingMaskIntoConstraints = false
         highlightView.translatesAutoresizingMaskIntoConstraints = false
         selectionView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -157,6 +191,8 @@ class MangaGridCell: UICollectionViewCell {
             bookmarkView.widthAnchor.constraint(equalToConstant: 17),
             bookmarkView.heightAnchor.constraint(equalToConstant: 27),
 
+            mediaBadgeView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
+
             highlightView.topAnchor.constraint(equalTo: contentView.topAnchor),
             highlightView.leftAnchor.constraint(equalTo: contentView.leftAnchor),
             highlightView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -172,6 +208,14 @@ class MangaGridCell: UICollectionViewCell {
             selectionView.widthAnchor.constraint(equalToConstant: 24),
             selectionView.heightAnchor.constraint(equalToConstant: 24)
         ])
+        updateMediaBadgeTrailingConstraint()
+    }
+
+    private func updateMediaBadgeTrailingConstraint() {
+        mediaBadgeTrailingConstraint?.isActive = false
+        let offset: CGFloat = bookmarkView.isHidden ? -5 : -28
+        mediaBadgeTrailingConstraint = mediaBadgeView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: offset)
+        mediaBadgeTrailingConstraint?.isActive = true
     }
 
     override func layoutSubviews() {
@@ -185,6 +229,7 @@ class MangaGridCell: UICollectionViewCell {
         imageTask?.cancel()
         imageTask = nil
         highlightView.alpha = 0
+        mediaBadgeView.isHidden = true
     }
 }
 

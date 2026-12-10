@@ -15,6 +15,18 @@ public class MangaObject: NSManagedObject {
         .init(sourceKey: sourceId, mangaKey: id)
     }
 
+    var resolvedContentType: MediaContentType {
+        if let raw = MediaContentType(rawValue: contentType), raw != .manga {
+            return raw
+        }
+        return MediaContentType.infer(
+            sourceKey: sourceId,
+            mangaKey: id,
+            tags: tags,
+            url: url.flatMap { URL(string: $0) }
+        )
+    }
+
     func load(from manga: Manga, override: Bool = false) {
         let editedKeys = EditedKeys(rawValue: editedKeys)
         id = manga.id
@@ -56,6 +68,9 @@ public class MangaObject: NSManagedObject {
         chapterFlags = Int16(manga.chapterFlags)
         langFilter = manga.langFilter
         scanlatorFilter = manga.scanlatorFilter
+        if manga.contentType != .manga || contentType == 0 {
+            contentType = manga.contentType.rawValue
+        }
     }
 
     func load(from manga: AidokuRunner.Manga, sourceId: String? = nil, override: Bool = false) {
@@ -103,6 +118,15 @@ public class MangaObject: NSManagedObject {
             neverUpdate = manga.updateStrategy == .never
         }
         nextUpdateTime = manga.nextUpdateTime.flatMap { Date(timeIntervalSince1970: TimeInterval($0)) }
+        let inferredType = MediaContentType.infer(
+            sourceKey: self.sourceId,
+            mangaKey: manga.key,
+            tags: manga.tags,
+            url: manga.url
+        )
+        if inferredType != .manga || contentType == 0 {
+            contentType = inferredType.rawValue
+        }
     }
 
     func toManga() -> Manga {
@@ -129,7 +153,8 @@ public class MangaObject: NSManagedObject {
             lastUpdatedChapters: libraryObject?.lastUpdatedChapters,
             lastChapter: libraryObject?.lastChapter,
             lastRead: libraryObject?.lastRead,
-            dateAdded: libraryObject?.dateAdded
+            dateAdded: libraryObject?.dateAdded,
+            contentType: resolvedContentType
         )
     }
 
@@ -181,6 +206,7 @@ extension MangaObject {
     @NSManaged public var status: Int16
     @NSManaged public var nsfw: Int16
     @NSManaged public var viewer: Int16
+    @NSManaged public var contentType: Int16
 
     @NSManaged public var neverUpdate: Bool
     @NSManaged public var nextUpdateTime: Date?

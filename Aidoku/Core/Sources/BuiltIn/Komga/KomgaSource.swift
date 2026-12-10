@@ -177,7 +177,6 @@ actor KomgaSourceRunner: Runner {
             )
 
             manga.chapters = chapters.content
-                .filter { $0.media.mediaProfile != "EPUB" || $0.media.epubDivinaCompatible } // can't read epubs (yet?)
                 .map {
                     $0.intoChapter(
                         baseUrl: lastWorkingMirrorCopy ?? baseUrl,
@@ -194,6 +193,32 @@ actor KomgaSourceRunner: Runner {
         defer {
             lastWorkingMirror = lastWorkingMirrorCopy
         }
+
+        let book: KomgaBook? = try? await helper.request(
+            path: "api/v1/books/\(chapter.id)",
+            lastWorkingMirror: &lastWorkingMirrorCopy
+        )
+        if let book, book.media.mediaProfile == "EPUB" && !book.media.epubDivinaCompatible {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("komga_epub_\(chapter.id)", isDirectory: true)
+            let epubURL = tempDir.appendingPathComponent("book.epub")
+            let assetsDir = tempDir.appendingPathComponent("assets", isDirectory: true)
+            if !epubURL.exists {
+                tempDir.createDirectory()
+                let data = try await helper.requestRawData(
+                    path: "api/v1/books/\(chapter.id)/file",
+                    lastWorkingMirror: &lastWorkingMirrorCopy
+                )
+                try data.write(to: epubURL, options: .atomic)
+            }
+            if let parsed = EpubParser.parse(url: epubURL, assetsDirectory: assetsDir) {
+                let combined = parsed.book.chapters.map(\.markdown).joined(separator: "\n\n---\n\n")
+                if !combined.isEmpty {
+                    return [.init(content: .text(combined))]
+                }
+            }
+        }
+
         let pages: [KomgaPage] = try await helper.request(
             path: "api/v1/books/\(chapter.id)/pages",
             lastWorkingMirror: &lastWorkingMirrorCopy

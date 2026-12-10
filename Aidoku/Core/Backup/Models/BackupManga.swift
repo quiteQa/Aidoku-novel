@@ -26,6 +26,7 @@ struct BackupManga: Codable, Hashable {
     var langFilter: String?
     var scanlatorFilter: [String]?
     var editedKeys: Int?
+    var contentType: Int?
 
     init(mangaObject: MangaObject) {
         id = mangaObject.id
@@ -46,6 +47,7 @@ struct BackupManga: Codable, Hashable {
         langFilter = mangaObject.langFilter
         scanlatorFilter = mangaObject.scanlatorFilter
         editedKeys = Int(mangaObject.editedKeys)
+        contentType = Int(mangaObject.resolvedContentType.rawValue)
     }
 
     func toObject(context: NSManagedObjectContext) -> MangaObject {
@@ -68,6 +70,7 @@ struct BackupManga: Codable, Hashable {
         obj.langFilter = langFilter
         obj.scanlatorFilter = scanlatorFilter
         obj.editedKeys = Int32(editedKeys ?? 0)
+        obj.contentType = Int16(contentType ?? 0)
         return obj
     }
 }

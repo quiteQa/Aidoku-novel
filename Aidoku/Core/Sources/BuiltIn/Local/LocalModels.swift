@@ -11,6 +11,7 @@ enum LocalFileManagerError: Error {
     case invalidFileType
     case cannotReadArchive
     case noImagesFound
+    case emptyTextContent
     case fileCopyFailed
 }
 
@@ -20,18 +21,46 @@ struct LocalSeriesInfo: Hashable {
     let chapterCount: Int
 }
 
-enum LocalFileType {
+enum LocalFileType: Hashable, Sendable {
     case cbz
     case zip
     case epub
+    case txt
+    case md
 
     var localizedName: String {
         switch self {
             case .cbz: NSLocalizedString("CBZ_NAME")
             case .zip: NSLocalizedString("ZIP_NAME")
             case .epub: NSLocalizedString("EPUB_NAME")
+            case .txt: NSLocalizedString("TXT_NAME")
+            case .md: NSLocalizedString("MD_NAME")
         }
     }
+
+    var isNovelFormat: Bool {
+        switch self {
+            case .epub, .txt, .md: true
+            case .cbz, .zip: false
+        }
+    }
+}
+
+struct ParsedNovelChapter: Hashable, Sendable {
+    let title: String
+    let chapterNumber: Float
+    let volumeNumber: Float?
+    let markdown: String
+}
+
+struct ParsedNovelBook: Hashable, Sendable {
+    var title: String
+    var authors: [String]
+    var description: String?
+    var language: String?
+    var tags: [String]
+    var isVerticalPreferred: Bool
+    var chapters: [ParsedNovelChapter]
 }
 
 struct ImportFileInfo: Hashable {
@@ -41,4 +70,5 @@ struct ImportFileInfo: Hashable {
     let pageCount: Int
     let fileType: LocalFileType
     let comicInfo: ComicInfo?
+    var novelBook: ParsedNovelBook?
 }

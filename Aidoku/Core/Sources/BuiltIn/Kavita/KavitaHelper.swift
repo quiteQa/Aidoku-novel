@@ -58,6 +58,38 @@ struct KavitaHelper: Sendable {
         return try await request(path: path, method: method, body: body, lastWorkingMirror: &dummy)
     }
 
+    func requestRawData(
+        path: String,
+        accept: String = "*/*",
+        lastWorkingMirror: inout URL?
+    ) async throws(SourceError) -> Data {
+        let mainUrl = try getConfiguredServer()
+        let mirrors = getMirrors()
+        var allBaseUrls: [URL] = []
+        if let lastWorkingMirror {
+            allBaseUrls.append(lastWorkingMirror)
+        }
+        allBaseUrls.append(mainUrl)
+        allBaseUrls.append(contentsOf: mirrors.filter { $0 != lastWorkingMirror })
+
+        for baseUrl in allBaseUrls {
+            guard let url = URL(string: path, relativeTo: baseUrl) else { continue }
+            var request = URLRequest(url: url)
+            guard authorize(request: &request) else {
+                throw SourceError.message("NOT_LOGGED_IN")
+            }
+            request.setValue(accept, forHTTPHeaderField: "Accept")
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+                let http = response as? HTTPURLResponse,
+                (200..<300).contains(http.statusCode)
+            {
+                lastWorkingMirror = baseUrl
+                return data
+            }
+        }
+        throw SourceError.networkError
+    }
+
     func request<T: Decodable>(
         path: String,
         method: HttpMethod = .GET,

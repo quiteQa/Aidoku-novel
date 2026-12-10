@@ -26,4 +26,12 @@ struct SourceInfo: Hashable {
     var isMultiLanguage: Bool {
         languages.isEmpty || languages.count > 1 || languages.first == "multi"
     }
+
+    var inferredMediaType: MediaContentType {
+        MediaContentType.inferSourceType(
+            sourceId: sourceId,
+            name: name,
+            altNames: altNames
+        )
+    }
 }

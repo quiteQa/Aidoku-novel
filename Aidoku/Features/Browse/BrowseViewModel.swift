@@ -17,6 +17,7 @@ class BrowseViewModel {
     var unfilteredExternalSources: [ExternalSourceInfo] = []
 
     var hasLegacySourceList = false
+    var mediaScope: MediaFilterScope = .all
 
     // stored sources when searching
     private var query: String?
@@ -178,10 +179,13 @@ class BrowseViewModel {
         }
     }
 
-    // filter sources by search query
+    // filter sources by search query and media scope
     func search(query: String?) {
         self.query = query
-        if let query = query?.lowercased(), !query.isEmpty {
+        let normalizedQuery = query?.lowercased() ?? ""
+        let hasActiveFilter = !normalizedQuery.isEmpty || mediaScope != .all
+
+        if hasActiveFilter {
             // store full source arrays
             if storedUpdatesSources == nil {
                 storedUpdatesSources = updatesSources
@@ -196,10 +200,12 @@ class BrowseViewModel {
                 return
             }
             func searchFilter(_ info: SourceInfo) -> Bool {
+                guard mediaScope.matches(info.inferredMediaType) else { return false }
+                guard !normalizedQuery.isEmpty else { return true }
                 let fields: [String] = [info.name.lowercased()]
                     + info.altNames.map({ $0.lowercased() })
                     + info.urls.map({ $0.lowercased() })
-                return fields.contains { $0.contains(query) }
+                return fields.contains { $0.contains(normalizedQuery) }
             }
             updatesSources = storedUpdatesSources.filter(searchFilter)
             pinnedSources = storedPinnedSources.filter(searchFilter)
@@ -219,5 +225,11 @@ class BrowseViewModel {
                 self.storedInstalledSources = nil
             }
         }
+    }
+
+    func setMediaScope(_ scope: MediaFilterScope) {
+        guard mediaScope != scope else { return }
+        mediaScope = scope
+        search(query: query)
     }
 }

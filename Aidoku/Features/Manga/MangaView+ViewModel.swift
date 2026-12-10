@@ -32,10 +32,10 @@ extension MangaView {
         @Published var initialDataLoaded = false
 
         @Published var chapterSortOption: ChapterSortOption = .sourceOrder {
-            didSet { refilterChapters() }
+            didSet { chapterSortChanged() }
         }
         @Published var chapterSortAscending = false {
-            didSet { refilterChapters() }
+            didSet { chapterSortChanged() }
         }
 
         @Published var chapterFilters: [ChapterFilterOption] = [] {
@@ -53,6 +53,8 @@ extension MangaView {
         @Published var error: Error?
 
         private var fetchedDetails = false
+        private var applyingChapterPreferences = false
+        private var hasCustomChapterSort = false
         private var markedOpened = false
         private var cancellables = Set<AnyCancellable>()
 
@@ -138,6 +140,7 @@ extension MangaView.ViewModel {
                     }
                     self.source = newSource
                     self.manga = migration.to
+                    self.loadChapterPreferences()
                     await self.fetchData()
                 }
             }
@@ -377,16 +380,37 @@ extension MangaView.ViewModel {
             self.manga = self.manga.copy(from: cachedManga.toNewManga())
         }
 
-        let filters = CoreDataManager.shared.getMangaChapterFilters(mangaId: manga.identifier, context: context)
-        chapterSortOption = .init(flags: filters.flags)
-        chapterSortAscending = filters.flags & ChapterFlagMask.sortAscending != 0
-        chapterFilters = ChapterFilterOption.parseOptions(flags: filters.flags)
-        chapterLangFilter = filters.language
-        chapterScanlatorFilter = filters.scanlators ?? []
-
+        loadChapterPreferences()
         await loadBookmarked()
         await loadHistory()
         await fetchData()
+    }
+
+    private func loadChapterPreferences() {
+        let contentType = manga.resolveContentType(sourceType: source?.toInfo().inferredMediaType)
+        let filters = CoreDataManager.shared.getMangaChapterFilters(
+            mangaId: manga.identifier,
+            context: CoreDataManager.shared.context,
+            fallbackContentType: contentType
+        )
+        applyingChapterPreferences = true
+        defer { applyingChapterPreferences = false }
+
+        hasCustomChapterSort = ChapterFlagMask.hasCustomSort(filters.flags)
+        chapterSortOption = .init(flags: filters.flags)
+        chapterSortAscending = filters.sortAscending
+        chapterFilters = ChapterFilterOption.parseOptions(flags: filters.flags)
+        chapterLangFilter = filters.language
+        chapterScanlatorFilter = filters.scanlators ?? []
+    }
+
+    private func applyNovelSortDefault() {
+        guard !hasCustomChapterSort, !chapterSortAscending,
+            manga.resolveContentType(sourceType: source?.toInfo().inferredMediaType) == .novel
+        else { return }
+        applyingChapterPreferences = true
+        chapterSortAscending = true
+        applyingChapterPreferences = false
     }
 
     // fetches manga data, from coredata if in library or from source if not
@@ -410,6 +434,7 @@ extension MangaView.ViewModel {
             newManga.chapters = chapters
             withAnimation {
                 self.manga = newManga
+                self.applyNovelSortDefault()
                 self.chapters = filteredChapters()
             }
         } else if let source {
@@ -418,6 +443,7 @@ extension MangaView.ViewModel {
                 Task { @MainActor in
                     withAnimation {
                         self.manga = self.manga.copy(from: newManga)
+                        self.applyNovelSortDefault()
                         self.chapters = self.filteredChapters()
                     }
                 }
@@ -430,6 +456,7 @@ extension MangaView.ViewModel {
                 )
                 withAnimation {
                     manga = newManga
+                    applyNovelSortDefault()
                     chapters = filteredChapters()
                 }
             } catch {
@@ -733,7 +760,14 @@ extension MangaView.ViewModel {
         updateReadButton()
     }
 
+    private func chapterSortChanged() {
+        guard !applyingChapterPreferences else { return }
+        hasCustomChapterSort = true
+        refilterChapters()
+    }
+
     private func refilterChapters() {
+        guard !applyingChapterPreferences else { return }
         withAnimation {
             chapters = filteredChapters()
         }
@@ -897,10 +931,13 @@ extension MangaView.ViewModel {
 
     private func generateChapterFlags() -> Int {
         var flags: Int = 0
-        if chapterSortAscending {
-            flags |= ChapterFlagMask.sortAscending
+        if hasCustomChapterSort {
+            flags |= ChapterFlagMask.customSort
+            if chapterSortAscending {
+                flags |= ChapterFlagMask.sortAscending
+            }
+            flags |= chapterSortOption.rawValue << 1
         }
-        flags |= chapterSortOption.rawValue << 1
         for filter in chapterFilters {
             switch filter.type {
                 case .downloaded:

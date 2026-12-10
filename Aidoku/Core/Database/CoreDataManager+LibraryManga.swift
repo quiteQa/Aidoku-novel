@@ -86,9 +86,10 @@ extension CoreDataManager {
     func addToLibrary(
         manga: AidokuRunner.Manga,
         chapters: [AidokuRunner.Chapter],
+        contentType: MediaContentType,
         context: NSManagedObjectContext
     ) {
-        let mangaObject = self.getOrCreateManga(manga, context: context)
+        let mangaObject = getOrCreateManga(manga, contentType: contentType, context: context)
         let libraryObject = LibraryMangaObject(context: context)
         libraryObject.manga = mangaObject
         libraryObject.lastChapter = chapters.compactMap { $0.dateUploaded }.max()

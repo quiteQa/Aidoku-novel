@@ -13,6 +13,7 @@ import Foundation
 // dwnld filter:  0b0000000000110000
 // unread filter: 0b0000000011000000
 // locked filter: 0b0000001100000000
+// custom sort:   0b0000010000000000
 struct ChapterFlagMask {
     static let sortAscending: Int = 1
     static let sortMethod: Int = 0b1110
@@ -22,4 +23,16 @@ struct ChapterFlagMask {
     static let unreadFilterExcluded: Int = 1 << 7
     static let lockedFilterEnabled: Int = 1 << 8
     static let lockedFilterExcluded: Int = 1 << 9
+    static let customSort: Int = 1 << 10
+
+    static func hasCustomSort(_ flags: Int) -> Bool {
+        flags & (customSort | sortAscending | sortMethod) != 0
+    }
+
+    static func isAscending(_ flags: Int, contentType: MediaContentType) -> Bool {
+        if hasCustomSort(flags) {
+            return flags & sortAscending != 0
+        }
+        return contentType == .novel
+    }
 }

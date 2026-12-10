@@ -230,6 +230,7 @@ extension LibraryViewModel {
         let filters = self.activeFilters
         let mediaScope = self.mediaScope
         let currentCategory = (isInUncategorizedCategory || isInRealCategory) ? self.currentCategory : nil
+        let sourceTypes = SourceManager.shared.store.sourcesByKey.mapValues { $0.toInfo().inferredMediaType }
 
         let (
             success,
@@ -281,7 +282,7 @@ extension LibraryViewModel {
 
                 let categories = (libraryObject.categories?.allObjects as? [CategoryObject])?.map { $0.title } ?? []
 
-                let resolvedType = mangaObject.resolvedContentType
+                let resolvedType = mangaObject.resolveContentType(sourceType: sourceTypes[mangaObject.sourceId])
                 if !mediaScope.matches(resolvedType) {
                     continue
                 }

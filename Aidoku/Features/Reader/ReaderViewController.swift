@@ -27,6 +27,7 @@ class ReaderViewController: BaseObservingViewController {
     private let temporaryPageStore = ReaderTemporaryPageStore()
 
     private var chapterList: [AidokuRunner.Chapter]
+    private var didDetectNovelContent = false
     private var chaptersToMark: [AidokuRunner.Chapter] = []
     private var chaptersToRemoveDownload: [AidokuRunner.Chapter] = [] {
         didSet {
@@ -1349,57 +1350,37 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
     }
 
     func setPages(_ pages: [Page]) {
-        // If already in a text reader with text pages, just update toolbar - don't trigger any switches
-        if
-            reader is ReaderPagedTextViewController || reader is ReaderTextViewController,
-            pages.allSatisfy({ $0.isTextPage }),
-            pages.count > 1
-        {
-            self.pages = pages
-            toolbarView.totalPages = pages.count
-            activityIndicator.stopAnimating()
-            handlePendingNovelActionsAfterLoad()
-            return
-        }
         self.pages = pages
         toolbarView.totalPages = pages.count
         activityIndicator.stopAnimating()
-        if pages.isEmpty {
-            // no pages, show error
+        guard !pages.isEmpty else {
             showLoadFailAlert()
-        } else if pages.count == 1 && pages[0].isTextPage {
-            Task {
-                await CoreDataManager.shared.setContentType(mangaId: manga.identifier, contentType: .novel)
-            }
-            // single text page, should switch to text reader
-            if !(reader is ReaderPagedTextViewController) && !(reader is ReaderTextViewController) {
-                setReader(.text)
-                setChapter(chapter)
-                loadCurrentChapter()
-            } else {
-                handlePendingNovelActionsAfterLoad()
-            }
-        } else if pages.allSatisfy({ $0.isTextPage }) {
-            Task {
-                await CoreDataManager.shared.setContentType(mangaId: manga.identifier, contentType: .novel)
-            }
-            if !(reader is ReaderPagedTextViewController) && !(reader is ReaderTextViewController) {
-                setReader(.text)
-                setChapter(chapter)
-                loadCurrentChapter()
-            }
-        } else {
-            // otherwise, make sure we're not in the text reader
-            if reader is ReaderTextViewController || reader is ReaderPagedTextViewController {
-                switch readingMode {
-                    case .ltr, .rtl, .vertical:
-                        setReader(.paged)
-                    case .webtoon, .continuous:
-                        setReader(.scroll)
+            return
+        }
+
+        if pages.allSatisfy(\.isTextPage) {
+            if !didDetectNovelContent {
+                didDetectNovelContent = true
+                Task {
+                    await CoreDataManager.shared.setContentType(mangaId: manga.identifier, contentType: .novel)
                 }
+            }
+            if isInTextReader {
+                handlePendingNovelActionsAfterLoad()
+            } else {
+                setReader(.text)
                 setChapter(chapter)
                 loadCurrentChapter()
             }
+        } else if isInTextReader {
+            switch readingMode {
+                case .ltr, .rtl, .vertical:
+                    setReader(.paged)
+                case .webtoon, .continuous:
+                    setReader(.scroll)
+            }
+            setChapter(chapter)
+            loadCurrentChapter()
         }
     }
 

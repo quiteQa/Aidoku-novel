@@ -16,15 +16,39 @@ public class MangaObject: NSManagedObject {
     }
 
     var resolvedContentType: MediaContentType {
+        resolveContentType(sourceType: nil)
+    }
+
+    func resolveContentType(sourceType: MediaContentType?) -> MediaContentType {
         if let raw = MediaContentType(rawValue: contentType), raw != .manga {
             return raw
         }
-        return MediaContentType.infer(
+        let type = MediaContentType.infer(
             sourceKey: sourceId,
             mangaKey: id,
             tags: tags,
-            url: url.flatMap { URL(string: $0) }
+            url: url.flatMap { URL(string: $0) },
+            sourceType: sourceType
         )
+        // Older imports and mixed catalogs can have format information only on their saved chapters.
+        if type == .manga, sourceId == LocalSourceRunner.sourceKey || sourceId.hasPrefix("opds"),
+            let chapters = chapters?.allObjects as? [ChapterObject], !chapters.isEmpty,
+            chapters.allSatisfy({ chapter in
+                if let filePath = chapter.fileInfo?.path,
+                    MediaContentType.isNovelFile(URL(fileURLWithPath: filePath))
+                {
+                    return true
+                }
+                return MediaContentType.isNovelChapter(
+                    sourceKey: sourceId,
+                    chapterKey: chapter.id,
+                    url: chapter.url.flatMap { URL(string: $0) }
+                )
+            })
+        {
+            return .novel
+        }
+        return type
     }
 
     func load(from manga: Manga, override: Bool = false) {
@@ -73,7 +97,12 @@ public class MangaObject: NSManagedObject {
         }
     }
 
-    func load(from manga: AidokuRunner.Manga, sourceId: String? = nil, override: Bool = false) {
+    func load(
+        from manga: AidokuRunner.Manga,
+        sourceId: String? = nil,
+        override: Bool = false,
+        detectedContentType: MediaContentType? = nil
+    ) {
         let editedKeys = EditedKeys(rawValue: editedKeys)
         id = manga.key
         self.sourceId = sourceId ?? manga.sourceKey
@@ -118,12 +147,7 @@ public class MangaObject: NSManagedObject {
             neverUpdate = manga.updateStrategy == .never
         }
         nextUpdateTime = manga.nextUpdateTime.flatMap { Date(timeIntervalSince1970: TimeInterval($0)) }
-        let inferredType = MediaContentType.infer(
-            sourceKey: self.sourceId,
-            mangaKey: manga.key,
-            tags: manga.tags,
-            url: manga.url
-        )
+        let inferredType = detectedContentType ?? manga.inferredContentType
         if inferredType != .manga || contentType == 0 {
             contentType = inferredType.rawValue
         }

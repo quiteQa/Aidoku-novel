@@ -48,12 +48,18 @@ extension CoreDataManager {
 
     func getOrCreateManga(
         _ manga: AidokuRunner.Manga,
+        contentType: MediaContentType,
         context: NSManagedObjectContext
     ) -> MangaObject {
         if let mangaObject = getManga(mangaId: manga.identifier, context: context) {
+            if mangaObject.contentType == MediaContentType.manga.rawValue {
+                mangaObject.contentType = contentType.rawValue
+            }
             return mangaObject
         }
-        return createManga(manga, context: context)
+        let mangaObject = createManga(manga, context: context)
+        mangaObject.contentType = contentType.rawValue
+        return mangaObject
     }
 
     @MainActor
@@ -169,21 +175,25 @@ extension CoreDataManager {
         let flags: Int
         let language: String?
         let scanlators: [String]?
+        let sortAscending: Bool
     }
 
     func getMangaChapterFilters(
         mangaId: MangaIdentifier,
-        context: NSManagedObjectContext
+        context: NSManagedObjectContext,
+        fallbackContentType: MediaContentType? = nil
     ) -> ChapterFilters {
-        let request = MangaObject.fetchRequest()
-        request.predicate = NSPredicate(format: "id == %@ AND sourceId == %@", mangaId.mangaKey, mangaId.sourceKey)
-        request.fetchLimit = 1
-        request.propertiesToFetch = ["chapterFlags", "langFilter", "scanlatorFilter"]
-        let object = (try? context.fetch(request))?.first
+        let object = getManga(mangaId: mangaId, context: context)
+        let flags = Int(object?.chapterFlags ?? 0)
+        let contentType = fallbackContentType.map { fallback in
+            let storedType = object?.resolvedContentType ?? .manga
+            return storedType == .manga ? fallback : storedType
+        } ?? .manga
         return ChapterFilters(
-            flags: Int(object?.chapterFlags ?? 0),
+            flags: flags,
             language: object?.langFilter,
-            scanlators: object?.scanlatorFilter
+            scanlators: object?.scanlatorFilter,
+            sortAscending: ChapterFlagMask.isAscending(flags, contentType: contentType)
         )
     }
 

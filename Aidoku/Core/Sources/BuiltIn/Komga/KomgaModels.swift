@@ -230,6 +230,10 @@ struct KomgaBook: Codable, Sendable {
     let media: Media
     let metadata: Metadata
     let readProgress: KomgaBookReadProgress?
+
+    var isTextEpub: Bool {
+        media.mediaProfile == "EPUB" && !media.epubDivinaCompatible
+    }
 }
 
 struct KomgaBookReadProgress: Codable {

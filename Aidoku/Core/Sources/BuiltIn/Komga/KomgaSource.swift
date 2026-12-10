@@ -183,6 +183,9 @@ actor KomgaSourceRunner: Runner {
                         useChapters: UserDefaults.standard.bool(forKey: "\(sourceKey).useChapters")
                     )
                 }
+            if !chapters.content.isEmpty, chapters.content.allSatisfy(\.isTextEpub) {
+                manga.markAsNovel()
+            }
         }
 
         return manga
@@ -198,7 +201,7 @@ actor KomgaSourceRunner: Runner {
             path: "api/v1/books/\(chapter.id)",
             lastWorkingMirror: &lastWorkingMirrorCopy
         )
-        if let book, book.media.mediaProfile == "EPUB" && !book.media.epubDivinaCompatible {
+        if let book, book.isTextEpub {
             let tempDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("komga_epub_\(chapter.id)", isDirectory: true)
             let epubURL = tempDir.appendingPathComponent("book.epub")

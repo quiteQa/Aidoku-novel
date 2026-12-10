@@ -83,29 +83,34 @@ actor MangaManager {
         var chapters = await CoreDataManager.shared.getChapters(mangaId: mangaId)
             .map { $0.toNew() }
 
+        let source = await SourceManager.shared.source(for: mangaId.sourceKey)
+        var manga = AidokuRunner.Manga(sourceKey: mangaId.sourceKey, key: mangaId.mangaKey, title: "")
+
         // chapters are only stored for manga in the library, so fall back to the ones we have loaded
         if chapters.isEmpty {
             if let fallbackChapters, !fallbackChapters.isEmpty {
                 chapters = fallbackChapters
-            } else if fetchIfNeeded, let source = await SourceManager.shared.source(for: mangaId.sourceKey) {
-                let manga = AidokuRunner.Manga(sourceKey: mangaId.sourceKey, key: mangaId.mangaKey, title: "")
-                let updatedManga = try? await source.getMangaUpdate(
-                    manga: manga,
-                    needsDetails: false,
-                    needsChapters: true
-                )
-                chapters = updatedManga?.chapters ?? []
+            } else if fetchIfNeeded, let source, let updatedManga = try? await source.getMangaUpdate(
+                manga: manga,
+                needsDetails: false,
+                needsChapters: true
+            ) {
+                manga = updatedManga
+                chapters = manga.chapters ?? []
             }
         }
 
+        manga.chapters = chapters
+        let contentType = manga.resolveContentType(sourceType: source?.toInfo().inferredMediaType)
         let filters = await CoreDataManager.shared.container.performBackgroundTask { context in
             CoreDataManager.shared.getMangaChapterFilters(
                 mangaId: mangaId,
-                context: context
+                context: context,
+                fallbackContentType: contentType
             )
         }
         let sortOption = ChapterSortOption(flags: filters.flags)
-        let sortAscending = filters.flags & ChapterFlagMask.sortAscending != 0
+        let sortAscending = filters.sortAscending
 
         let sortedChapters: [AidokuRunner.Chapter] = switch sortOption {
             case .sourceOrder:
@@ -124,7 +129,6 @@ actor MangaManager {
                 }
         }
 
-        let manga = AidokuRunner.Manga(sourceKey: mangaId.sourceKey, key: mangaId.mangaKey, title: "")
         let nextChapter = getNextChapter(
             manga: manga,
             chapters: sortedChapters,
@@ -145,17 +149,22 @@ extension MangaManager {
     ) async {
         var manga = manga
         var chapters = chapters
+        let source = await SourceManager.shared.source(for: manga.sourceKey)
         // update manga or chapters
-        if fetchMangaDetails || chapters.isEmpty {
-            if let source = await SourceManager.shared.source(for: manga.sourceKey) {
-                manga = (try? await source.getMangaUpdate(manga: manga, needsDetails: fetchMangaDetails, needsChapters: chapters.isEmpty)) ?? manga
-                chapters = manga.chapters ?? chapters
-            }
+        if (fetchMangaDetails || chapters.isEmpty), let source {
+            manga = (try? await source.getMangaUpdate(manga: manga, needsDetails: fetchMangaDetails, needsChapters: chapters.isEmpty)) ?? manga
+            chapters = manga.chapters ?? chapters
         }
+        var mangaWithChapters = manga
+        if !chapters.isEmpty {
+            mangaWithChapters.chapters = chapters
+        }
+        let contentType = mangaWithChapters.resolveContentType(sourceType: source?.toInfo().inferredMediaType)
         await CoreDataManager.shared.container.performBackgroundTask { [manga, chapters] context in
             CoreDataManager.shared.addToLibrary(
                 manga: manga,
                 chapters: chapters,
+                contentType: contentType,
                 context: context
             )
             // add to default category
@@ -240,11 +249,13 @@ extension MangaManager {
         let lastChapter = manga.lastChapter
         let lastRead = manga.lastRead
         let dateAdded = manga.dateAdded
+        let contentType = manga.contentType
 
         await CoreDataManager.shared.container.performBackgroundTask { context in
             CoreDataManager.shared.addToLibrary(
                 manga: newManga,
                 chapters: newChapters,
+                contentType: contentType,
                 context: context
             )
 
@@ -597,8 +608,12 @@ extension MangaManager {
                 guard !Task.isCancelled else { return results }
 
                 guard
-                    let newManga = try? await SourceManager.shared.source(for: manga.sourceId)?
-                        .getMangaUpdate(manga: manga.toNew(), needsDetails: updateMetadata, needsChapters: true)
+                    let source = await SourceManager.shared.source(for: manga.sourceId),
+                    let newManga = try? await source.getMangaUpdate(
+                        manga: manga.toNew(),
+                        needsDetails: updateMetadata,
+                        needsChapters: true
+                    )
                 else {
                     completed += 1
                     progress.completedUnitCount = Int64(completed)
@@ -612,6 +627,7 @@ extension MangaManager {
 
                 let mangaId = manga.identifier
                 let mangaTitle = manga.title
+                let contentType = newManga.resolveContentType(sourceType: source.toInfo().inferredMediaType)
 
                 let summary = await CoreDataManager.shared.container.performBackgroundTask { context -> NotificationManager.NewChaptersSummary? in
                     guard
@@ -626,7 +642,9 @@ extension MangaManager {
 
                     // update details
                     if updateMetadata {
-                        mangaObject.load(from: newManga)
+                        mangaObject.load(from: newManga, detectedContentType: contentType)
+                    } else if mangaObject.contentType == MediaContentType.manga.rawValue, contentType == .novel {
+                        mangaObject.contentType = MediaContentType.novel.rawValue
                     }
 
                     // update chapters

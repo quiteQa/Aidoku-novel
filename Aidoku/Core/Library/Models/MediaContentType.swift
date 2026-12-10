@@ -61,10 +61,13 @@ enum MediaContentType: Int16, Codable, CaseIterable, Hashable, Sendable {
         "轻小说",
         "网文",
         "网络小说",
+        "小說",
+        "輕小說",
         "小説",
         "ライトノベル",
         "ラノベ",
-        "文芸"
+        "文芸",
+        NSLocalizedString("NOVEL").lowercased()
     ]
 
     private static let novelFileExtensions: Set<String> = [
@@ -74,13 +77,38 @@ enum MediaContentType: Int16, Codable, CaseIterable, Hashable, Sendable {
         "markdown"
     ]
 
+    static func isNovelFile(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return novelFileExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    private static func isNovelMediaType(_ value: Substring) -> Bool {
+        let mediaType = value.lowercased()
+        return mediaType.contains("epub") || mediaType.hasPrefix("text/")
+    }
+
+    static func isNovelChapter(sourceKey: String, chapterKey: String, url: URL?) -> Bool {
+        if isNovelFile(url) {
+            return true
+        }
+        guard sourceKey.lowercased().hasPrefix("opds") else { return false }
+        return isNovelMediaType(chapterKey.prefix(while: { $0 != "|" }))
+    }
+
     static func infer(
         sourceKey: String,
         mangaKey: String? = nil,
         tags: [String]? = nil,
-        url: URL? = nil
+        url: URL? = nil,
+        sourceType: MediaContentType? = nil
     ) -> MediaContentType {
-        if let urlExt = url?.pathExtension.lowercased(), novelFileExtensions.contains(urlExt) {
+        if isNovelFile(url) {
+            return .novel
+        }
+        if let mangaKey, mangaKey.hasPrefix("opds_acq|"),
+            let mediaType = mangaKey.split(separator: "|", maxSplits: 2).dropFirst().first,
+            isNovelMediaType(mediaType)
+        {
             return .novel
         }
         if let key = mangaKey?.lowercased() {
@@ -99,11 +127,8 @@ enum MediaContentType: Int16, Codable, CaseIterable, Hashable, Sendable {
                 }
             }
         }
-        let lowerSource = sourceKey.lowercased()
-        if lowerSource.contains(".novel") || lowerSource.hasSuffix("-novel") || lowerSource.hasPrefix("novel.") {
-            return .novel
-        }
-        return .manga
+        let sourceType = sourceType ?? inferSourceType(sourceId: sourceKey, name: "")
+        return sourceType == .novel ? .novel : .manga
     }
 
     static func inferSourceType(

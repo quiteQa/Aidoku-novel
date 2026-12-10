@@ -237,6 +237,10 @@ struct KavitaVolume: Codable, Sendable {
         let pagesRead: Int
         let lastReadingProgressUtc: Date
         let files: [File]
+
+        var isEpub: Bool {
+            files.contains { $0.format == 3 }
+        }
     }
 
     let id: Int

@@ -151,12 +151,28 @@ extension AidokuRunner.Source {
 
 extension AidokuRunner.Manga {
     var inferredContentType: MediaContentType {
-        MediaContentType.infer(
+        resolveContentType(sourceType: nil)
+    }
+
+    func resolveContentType(sourceType: MediaContentType?) -> MediaContentType {
+        let type = MediaContentType.infer(
             sourceKey: sourceKey,
             mangaKey: key,
             tags: tags,
-            url: url
+            url: url,
+            sourceType: sourceType
         )
+        if type == .manga, let chapters, !chapters.isEmpty,
+            chapters.allSatisfy({ MediaContentType.isNovelChapter(sourceKey: sourceKey, chapterKey: $0.key, url: $0.url) })
+        {
+            return .novel
+        }
+        return type
+    }
+
+    mutating func markAsNovel() {
+        guard inferredContentType != .novel else { return }
+        tags = (tags ?? []) + [NSLocalizedString("NOVEL")]
     }
 
     func toOld() -> Manga {

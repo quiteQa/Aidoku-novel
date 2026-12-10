@@ -204,6 +204,10 @@ actor KavitaSourceRunner: Runner {
                 }
             }
             manga.chapters = chapters
+            let sourceChapters = volumes.flatMap(\.chapters)
+            if !sourceChapters.isEmpty, sourceChapters.allSatisfy(\.isEpub) {
+                manga.markAsNovel()
+            }
         }
 
         return manga
@@ -222,8 +226,7 @@ actor KavitaSourceRunner: Runner {
 
         baseUrl = lastWorkingMirrorCopy ?? baseUrl
 
-        let isEpub = chapter.files.contains { $0.format == 3 }
-        if isEpub {
+        if chapter.isEpub {
             return try await fetchEpubPages(chapter: chapter, baseUrl: baseUrl, apiKey: apiKey)
         }
 

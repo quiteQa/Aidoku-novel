@@ -60,15 +60,15 @@ enum CJKTypographyRules {
     /// Characters prohibited at the start of a line or page (行頭禁則 / 避头点),
     /// including Japanese small kana (拗音・促音), chōonpu (ー), iteration marks, and closing punctuation.
     static let lineStartProhibited: Set<UnicodeScalar> = Set(
-        (
-            "、。，．・：；？！‼⁇⁈⁉" +
-            "）」』】〕〉》〗〙〛｝］’”｠»›" +
-            "ヽヾーゝゞ々〻" +
-            "ァィゥェォッャュョヮヵヶ" +
-            "ぁぃぅぇぉっゃゅょゎゕゖ" +
-            "ㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ" +
-            "‐゠–〜～.,:;!?)]}"
-        ).unicodeScalars
+        """
+        、。，．・：；？！‼⁇⁈⁉\
+        ）」』】〕〉》〗〙〛｝］’”｠»›\
+        ヽヾーゝゞ々〻\
+        ァィゥェォッャュョヮヵヶ\
+        ぁぃぅぇぉっゃゅょゎゕゖ\
+        ㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ\
+        ‐゠–〜～.,:;!?)]}
+        """.unicodeScalars
     )
 
     /// Characters prohibited at the end of a line or page (行末禁則 / 避尾点).

@@ -368,7 +368,7 @@
 "LOCAL_FILES" = "ローカルファイル";
 "LOCAL_FILES_TAGLINE" = "ローカルファイルから読む";
 "IMPORT" = "インポート";
-"LOCAL_FILE_IMPORT_TEXT" = "画像を含むCBZかZIPファイルをインポートして読み込みます。";
+"LOCAL_FILE_IMPORT_TEXT" = "PDF、EPUB、TXT、XTX、Markdown、CBZ、ZIP ファイルをインポートできます。";
 "CHAPTER_TITLE" = "章タイトル";
 "SERIES_TITLE" = "作品名";
 "DESCRIPTION" = "詳細";
@@ -725,7 +725,7 @@
 "GET_RECOMMENDED_DICTIONARIES" = "おすすめの辞書を取得";
 "RECOMMENDED_DICTIONARIES" = "おすすめの辞書";
 "SOURCE_IMPORT_FAIL_TEXT" = "ソースのインポートに失敗しました。aixファイルが有効であることを確認してください。";
-"FILE_IMPORT_FAIL_TEXT" = "ファイルのインポートに失敗しました。画像が含まれる有効なCBZまたはZIPアーカイブであることを確認してください。";
+"FILE_IMPORT_FAIL_TEXT" = "ファイルを開けることと、対応形式であることを確認してください。パスワード付きの PDF はロックを解除してからインポートしてください。";
 "BACKUP_%@" = "%@ をバックアップ";
 "CREATE_BACKUP" = "バックアップを作成";
 "IMPORT_BACKUP" = "バックアップをインポート";

@@ -73,6 +73,7 @@ enum MediaContentType: Int16, Codable, CaseIterable, Hashable, Sendable {
     private static let novelFileExtensions: Set<String> = [
         "epub",
         "txt",
+        "xtx",
         "md",
         "markdown"
     ]

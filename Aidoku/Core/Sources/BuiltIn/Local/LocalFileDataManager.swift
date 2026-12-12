@@ -319,6 +319,8 @@ extension LocalFileDataManager {
         viewer: AidokuRunner.Viewer = .unknown,
         comicInfo: ComicInfo? = nil
     ) {
+        guard !hasSeries(id: id) else { return }
+
         let fileInfo = LocalFileInfoObject(context: context)
         fileInfo.path = removeDocumentsDirPrefix(from: url)
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
@@ -413,11 +415,13 @@ extension LocalFileDataManager {
         volume: Float? = nil,
         chapter: Float? = nil,
         comicInfo: ComicInfo? = nil
-    ) {
+    ) throws(LocalFileManagerError) {
         let request = MangaObject.fetchRequest()
         request.predicate = NSPredicate(format: "id == %@ AND sourceId == %@", mangaId, LocalSourceRunner.sourceKey)
         request.fetchLimit = 1
-        guard let mangaObject = (try? context.fetch(request))?.first else { return }
+        guard let mangaObject = (try? context.fetch(request))?.first else {
+            throw LocalFileManagerError.cannotSaveImport
+        }
 
         // create chapter in db
         let fileInfo = LocalFileInfoObject(context: self.context)
@@ -454,11 +458,17 @@ extension LocalFileDataManager {
         chapterObject.manga = mangaObject
         chapterObject.fileInfo = fileInfo
         // add to the top of the chapter list
-        chapterObject.sourceOrder = -Int16((mangaObject.chapters?.count ?? 0) + 1)
+        chapterObject.sourceOrder = -Int16(clamping: (mangaObject.chapters?.count ?? 0) + 1)
 
         mangaObject.addToChapters(chapterObject)
 
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            LogManager.logger.error("Failed to save imported chapter: \(error)")
+            throw LocalFileManagerError.cannotSaveImport
+        }
     }
 }
 

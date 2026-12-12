@@ -210,6 +210,9 @@ extension ReaderPageView {
             processors.append(UpscaleProcessor())
         }
 
+        if let request = LocalPDF.imageRequest(for: url, processors: processors) {
+            return request
+        }
         return ImageRequest(
             urlRequest: urlRequest,
             processors: processors,

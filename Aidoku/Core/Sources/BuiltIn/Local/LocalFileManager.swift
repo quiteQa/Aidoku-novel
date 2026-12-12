@@ -7,6 +7,7 @@
 
 import AidokuRunner
 import CoreData
+import CoreGraphics
 import Foundation
 import ZIPFoundation
 
@@ -18,10 +19,10 @@ actor LocalFileManager {
     private var scanTask: Task<Void, Never>?
 
     static let allowedArchiveExtensions = Set(["cbz", "zip"])
-    static let allowedNovelExtensions = Set(["epub", "txt", "md"])
-    static let allowedFileExtensions = allowedArchiveExtensions.union(allowedNovelExtensions)
     static let allowedImageExtensions = Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "jxl"])
     static let allowedTextExtensions = Set(["txt", "md"])
+    static let allowedNovelExtensions = allowedTextExtensions.union(["epub", "xtx", "markdown"])
+    static let allowedFileExtensions = allowedArchiveExtensions.union(allowedNovelExtensions).union(["pdf"])
     static let allowedPageExtensions = allowedImageExtensions.union(allowedTextExtensions)
 
     private var localFolderFileDescriptor: CInt?
@@ -56,6 +57,21 @@ extension LocalFileManager {
             return nil
         }
 
+        if pathExtension == "pdf" {
+            guard let document = LocalPDF.document(at: url) else { return nil }
+            let previews = (1...min(3, document.numberOfPages)).compactMap { pageNumber in
+                document.page(at: pageNumber).flatMap { LocalPDF.render($0, maxDimension: 600) }
+            }
+            return ImportFileInfo(
+                url: url,
+                previewImages: previews,
+                name: url.lastPathComponent,
+                pageCount: document.numberOfPages,
+                fileType: .pdf,
+                comicInfo: nil
+            )
+        }
+
         if pathExtension == "epub" {
             guard let parsed = EpubParser.parse(url: url) else {
                 return nil
@@ -75,7 +91,7 @@ extension LocalFileManager {
             )
         }
 
-        if pathExtension == "txt" || pathExtension == "md" {
+        if Self.allowedNovelExtensions.contains(pathExtension) {
             guard let book = TxtBookParser.parse(url: url) else {
                 return nil
             }
@@ -83,12 +99,17 @@ extension LocalFileManager {
                 title: book.title,
                 author: book.authors.first
             )
+            let fileType: LocalFileType = switch pathExtension {
+                case "md", "markdown": .md
+                case "xtx": .xtx
+                default: .txt
+            }
             return ImportFileInfo(
                 url: url,
                 previewImages: [cover],
                 name: url.lastPathComponent,
                 pageCount: book.chapters.count,
-                fileType: pathExtension == "md" ? .md : .txt,
+                fileType: fileType,
                 comicInfo: nil,
                 novelBook: book
             )
@@ -103,21 +124,7 @@ extension LocalFileManager {
         }
 
         // find image entries (pages)
-        let pageEntries = archive
-            .filter { entry in
-                let lastPathComponent = entry.path.lastPathComponent()
-                guard !lastPathComponent.hasPrefix(".") else {
-                    return false
-                }
-                let ext = entry.path.pathExtension().lowercased()
-                if ext == "txt" {
-                    return !entry.path.hasSuffix("desc.txt")
-                }
-                return Self.allowedPageExtensions.contains(ext)
-            }
-            .sorted {
-                $0.path.localizedStandardCompare($1.path) == .orderedAscending
-            }
+        let pageEntries = Self.pageEntries(in: archive)
 
         guard !pageEntries.isEmpty else {
             return nil
@@ -158,8 +165,18 @@ extension LocalFileManager {
             name: url.lastPathComponent,
             pageCount: pageEntries.count,
             fileType: fileType,
-            comicInfo: ComicInfo.load(from: url)
+            comicInfo: ComicInfo.load(from: archive)
         )
+    }
+
+    private static func pageEntries(in archive: Archive) -> [Entry] {
+        archive
+            .filter { entry in
+                let filename = entry.path.lastPathComponent()
+                return !filename.hasPrefix(".") && !filename.hasSuffix("desc.txt")
+                    && allowedPageExtensions.contains(entry.path.pathExtension().lowercased())
+            }
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 }
 
@@ -177,6 +194,9 @@ extension LocalFileManager {
     // read pages from an archive or direct text chapter file
     nonisolated func readPages(from archiveURL: URL) -> [AidokuRunner.Page] {
         let ext = archiveURL.pathExtension.lowercased()
+        if ext == "pdf" {
+            return LocalPDF.pages(at: archiveURL)
+        }
         if Self.allowedTextExtensions.contains(ext) {
             guard
                 let data = try? Data(contentsOf: archiveURL),
@@ -306,72 +326,42 @@ extension LocalFileManager {
             return
         }
 
-        // if the url isn't in the documents directory, we need to copy it there
-        var url = url
-        var shouldRemoveUrl = false
-        if !url.path.contains(documentsDirectory.path) {
-            // if the given url comes from an imported file that isn't copied, we need to do this
-            let accessGranted = url.startAccessingSecurityScopedResource()
-            defer {
-                if accessGranted { url.stopAccessingSecurityScopedResource() }
-            }
-
-            // create a temporary url to copy file to
-            let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
-            // copy url to temp folder
-            do {
-                try FileManager.default.copyItem(at: url, to: tempUrl)
-            } catch {
-                throw LocalFileManagerError.fileCopyFailed
-            }
-            // remove the temporary file when done
-            shouldRemoveUrl = true
-            url = tempUrl
-        }
+        let accessGranted = url.startAccessingSecurityScopedResource()
         defer {
-            if shouldRemoveUrl {
-                try? FileManager.default.removeItem(at: url)
+            if accessGranted { url.stopAccessingSecurityScopedResource() }
+        }
+
+        let pdf: CGPDFDocument?
+        let archive: Archive?
+        let pageEntries: [Entry]
+        if pathExtension == "pdf" {
+            guard let document = LocalPDF.document(at: url) else {
+                throw LocalFileManagerError.cannotReadArchive
+            }
+            pdf = document
+            archive = nil
+            pageEntries = []
+        } else {
+            guard let document = try? Archive(url: url, accessMode: .read) else {
+                throw LocalFileManagerError.cannotReadArchive
+            }
+            pdf = nil
+            archive = document
+            pageEntries = Self.pageEntries(in: document)
+            guard !pageEntries.isEmpty else {
+                throw LocalFileManagerError.noImagesFound
             }
         }
 
-        // read zip file
-        let archive: Archive
-        do {
-            archive = try Archive(url: url, accessMode: .read)
-        } catch {
-            LogManager.logger.error("Failed to read archive at \(url.path): \(error)")
-            throw LocalFileManagerError.cannotReadArchive
-        }
-
-        // find image entries (pages)
-        let pageEntries = archive
-            .filter { entry in
-                let lastPathComponent = entry.path.lastPathComponent()
-                guard !lastPathComponent.hasPrefix(".") else {
-                    return false
-                }
-                let ext = entry.path.pathExtension().lowercased()
-                if ext == "txt" {
-                    return !entry.path.hasSuffix("desc.txt")
-                }
-                return Self.allowedPageExtensions.contains(ext)
-            }
-            .sorted {
-                $0.path.localizedStandardCompare($1.path) == .orderedAscending
-            }
-
-        guard !pageEntries.isEmpty else {
-            throw LocalFileManagerError.noImagesFound
-        }
-
-        let comicInfo = ComicInfo.load(from: archive)
+        let comicInfo = archive.flatMap { ComicInfo.load(from: $0) }
 
         let resolvedMangaId = (mangaId ?? mangaName ?? url.deletingPathExtension().lastPathComponent).normalized
         let mangaTitle = mangaName ?? comicInfo?.series ?? resolvedMangaId
+        let hasMangaObject = await LocalFileDataManager.shared.hasSeries(id: resolvedMangaId)
 
         // create new folder for the manga
         let fileManager = FileManager.default
-        let localFolder = fileManager.documentDirectory.appendingPathComponent("Local", isDirectory: true)
+        let localFolder = documentsDirectory.appendingPathComponent("Local", isDirectory: true)
         localFolder.createDirectory()
         let mangaFolder = localFolder.appendingPathComponent(resolvedMangaId, isDirectory: true)
         mangaFolder.createDirectory()
@@ -417,7 +407,7 @@ extension LocalFileManager {
                 url.lastPathComponent
             }
 
-            // copy file to Documents/Local/<mangaId>/<cbzfile>
+            // Copy the chapter file to Documents/Local/<mangaId>.
             var newDestURL = mangaFolder.appendingPathComponent(newFile)
             var counter = 1
             while newDestURL.exists {
@@ -434,23 +424,40 @@ extension LocalFileManager {
             }
         }
 
+        var didRegisterChapter = false
+        defer {
+            if !skipUpload && !didRegisterChapter {
+                try? fileManager.removeItem(at: destURL)
+            }
+        }
+
+        let existingCoverURL = Self.allowedImageExtensions.lazy
+            .map { mangaFolder.appendingPathComponent("cover.\($0)") }
+            .first(where: { $0.exists })
+        let pdfCover: PlatformImage? = if !hasMangaObject, existingCoverURL == nil, mangaCoverImage == nil,
+            let page = pdf?.page(at: 1)
+        {
+            LocalPDF.render(page, maxDimension: 800)
+        } else {
+            nil
+        }
+
         let coverURL: URL?
-        if let mangaCoverImage {
-            // save provided cover image to manga folder
+        if let coverImage = mangaCoverImage ?? pdfCover {
+            // Save the supplied cover or the first page of the PDF.
             let coverFileName = "cover.png"
             let newCoverURL = mangaFolder.appendingPathComponent(coverFileName)
             do {
-                if newCoverURL.exists {
-                    try fileManager.removeItem(at: newCoverURL)
-                }
-                try mangaCoverImage.pngData()?.write(to: newCoverURL)
+                try coverImage.pngData()?.write(to: newCoverURL, options: .atomic)
                 coverURL = newCoverURL
             } catch {
                 throw LocalFileManagerError.fileCopyFailed
             }
-        } else if mangaId == nil {
-            // copy first page image to use as cover image
-            let firstImageEntry = pageEntries.first(where: { LocalFileManager.allowedImageExtensions.contains($0.path.lowercased()) })
+        } else if mangaId == nil, let archive {
+            // Copy the first archive image to use as the cover.
+            let firstImageEntry = pageEntries.first {
+                Self.allowedImageExtensions.contains($0.path.pathExtension().lowercased())
+            }
             if let firstImageEntry {
                 let coverExt = (firstImageEntry.path as NSString).pathExtension
                 let coverFileName = "cover.\(coverExt)"
@@ -471,26 +478,12 @@ extension LocalFileManager {
             coverURL = nil
         }
 
-        // create the objects in db
-        let hasMangaObject = if let mangaId {
-            await LocalFileDataManager.shared.hasSeries(id: mangaId)
-        } else {
-            false
-        }
-        let allPagesAreText = pageEntries.allSatisfy {
+        // Create the series and chapter once the local file is ready.
+        let allPagesAreText = pdf == nil && pageEntries.allSatisfy {
             Self.allowedTextExtensions.contains($0.path.pathExtension().lowercased())
         }
         if !hasMangaObject {
-            let cover = coverURL?.toAidokuImageUrl()?.absoluteString ?? {
-                // if no cover url, try finding one in the directory
-                for ext in Self.allowedImageExtensions {
-                    let coverPath = mangaFolder.appendingPathComponent("cover.\(ext)")
-                    if coverPath.exists {
-                        return coverPath.toAidokuImageUrl()?.absoluteString
-                    }
-                }
-                return nil
-            }()
+            let cover = (coverURL ?? existingCoverURL)?.toAidokuImageUrl()?.absoluteString
             await LocalFileDataManager.shared.createManga(
                 url: mangaFolder,
                 id: resolvedMangaId,
@@ -498,6 +491,7 @@ extension LocalFileManager {
                 cover: cover,
                 description: mangaDescription,
                 contentType: allPagesAreText ? .novel : .manga,
+                viewer: pdf == nil ? .unknown : .leftToRight,
                 comicInfo: comicInfo
             )
         }
@@ -508,7 +502,7 @@ extension LocalFileManager {
             url.deletingPathExtension().lastPathComponent
         }
 
-        await LocalFileDataManager.shared.createChapter(
+        try await LocalFileDataManager.shared.createChapter(
             mangaId: resolvedMangaId,
             url: destURL,
             id: UUID().uuidString,
@@ -517,6 +511,7 @@ extension LocalFileManager {
             chapter: chapter,
             comicInfo: comicInfo
         )
+        didRegisterChapter = true
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -849,10 +844,11 @@ extension LocalFileManager {
             for folder in mangaFolders {
                 let mangaId = folder.lastPathComponent.normalized
 
-                // find cbz files in this folder
-                let cbzFiles = folder.contents
+                // Find supported chapter files in this folder.
+                let chapterFiles = folder.contents
                     .filter {
-                        Self.allowedFileExtensions.contains($0.pathExtension.lowercased())
+                        !$0.isDirectory && !$0.lastPathComponent.hasPrefix(".")
+                            && Self.allowedFileExtensions.contains($0.pathExtension.lowercased())
                     }
                     .sorted {
                         $0.path.localizedStandardCompare($1.path) == .orderedAscending
@@ -860,30 +856,30 @@ extension LocalFileManager {
 
                 // add manga to db that exist on disk but not in db yet
                 if toAdd.contains(mangaId) {
-                    // add cbz files as chapters
-                    for cbzFile in cbzFiles {
+                    // Register chapter files.
+                    for chapterFile in chapterFiles {
                         do {
-                            try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
+                            try await uploadFile(from: chapterFile, skipUpload: true, mangaId: mangaId)
                         } catch {
-                            LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for new manga \(mangaId): \(error)")
+                            LogManager.logger.error("Failed to process file \(chapterFile.lastPathComponent) for new manga \(mangaId): \(error)")
                         }
                     }
                 } else {
                     // add missing chapters
-                    let cbzFileNames = Set(cbzFiles.map { $0.lastPathComponent })
+                    let chapterFileNames = Set(chapterFiles.map { $0.lastPathComponent })
 
                     let dbChapterFileNames = await LocalFileDataManager.shared.removeMissingChapters(
                         mangaId: mangaId,
-                        availableChapters: cbzFileNames
+                        availableChapters: chapterFileNames
                     )
 
-                    // add chapters for new cbz files
-                    let chaptersToAdd = cbzFiles.filter { !dbChapterFileNames.contains($0.lastPathComponent) }
-                    for cbzFile in chaptersToAdd {
+                    // Register new chapter files.
+                    let chaptersToAdd = chapterFiles.filter { !dbChapterFileNames.contains($0.lastPathComponent) }
+                    for chapterFile in chaptersToAdd {
                         do {
-                            try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
+                            try await uploadFile(from: chapterFile, skipUpload: true, mangaId: mangaId)
                         } catch {
-                            LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for manga \(mangaId): \(error)")
+                            LogManager.logger.error("Failed to process file \(chapterFile.lastPathComponent) for manga \(mangaId): \(error)")
                         }
                     }
                 }

@@ -34,7 +34,14 @@ enum TxtBookParser {
             return nil
         }
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let isMarkdown = url.pathExtension.lowercased() == "md"
+        let fileExtension = url.pathExtension.lowercased()
+        if fileExtension == "xtx" {
+            guard let text = decodeText(from: data), !text.unicodeScalars.contains(where: {
+                (0...8).contains($0.value) || (14...31).contains($0.value) || $0.value == 127
+            }) else { return nil }
+            return parse(text: text, fallbackTitle: fallbackTitle)
+        }
+        let isMarkdown = fileExtension == "md" || fileExtension == "markdown"
         return parse(data: data, fallbackTitle: fallbackTitle, isMarkdown: isMarkdown)
     }
 

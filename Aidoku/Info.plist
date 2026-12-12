@@ -52,6 +52,18 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>PDF Document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>EPUB Publication</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
@@ -69,6 +81,7 @@
 			<array>
 				<string>public.plain-text</string>
 				<string>net.daringfireball.markdown</string>
+				<string>app.aidoku.Aidoku.xtx</string>
 			</array>
 		</dict>
 	</array>
@@ -219,6 +232,21 @@
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>XTX Plain Text</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.aidoku.Aidoku.xtx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>xtx</string>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeIconFiles</key>
 			<array/>

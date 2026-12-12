@@ -366,7 +366,7 @@ extension ReaderWebtoonPageNode {
             processors.append(UpscaleProcessor())
         }
 
-        let request = ImageRequest(
+        let request = LocalPDF.imageRequest(for: url, processors: processors) ?? ImageRequest(
             urlRequest: urlRequest,
             processors: processors,
             userInfo: [.processesKey: usePageProcessor]

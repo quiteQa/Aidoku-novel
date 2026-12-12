@@ -137,9 +137,12 @@ extension LocalFileImportView.ContentView {
                     allowedContentTypes: [
                         .init(filenameExtension: "cbz")!,
                         .zip,
+                        .pdf,
                         .epub,
                         .plainText,
-                        .init(filenameExtension: "md") ?? .plainText
+                        .init(importedAs: "app.aidoku.Aidoku.xtx", conformingTo: .plainText),
+                        .init(filenameExtension: "md") ?? .plainText,
+                        .init(filenameExtension: "markdown") ?? .plainText
                     ],
                     onDocumentsPicked: { urls in
                         guard let url = urls.first else {

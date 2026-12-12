@@ -3,6 +3,7 @@
 #define AIDOKU_ARCHIVE_CONFIG_H
 
 #include <sys/types.h>
+#include <sys/stat.h>
 
 #define __LIBARCHIVE_CONFIG_H_INCLUDED 1
 #define HAVE_ZLIB_H 1

@@ -396,7 +396,7 @@ extension LocalFileImportView.ContentView {
 extension LocalFileImportView.ContentView {
     func loadFileInfoFields() {
         guard let fileInfo else { return }
-        name = fileInfo.name.removingExtension()
+        name = LocalFileType.filenameStem(for: fileInfo.url)
         seriesName = fileInfo.novelBook?.title
             ?? fileInfo.comicInfo?.series
             ?? LocalFileNameParser.parseMangaSeries(from: fileInfo.name)

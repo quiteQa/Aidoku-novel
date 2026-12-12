@@ -3,12 +3,18 @@
 //  Aidoku
 //
 
+import CoreFoundation
 import Foundation
 import SwiftSoup
 import UIKit
 import ZIPFoundation
 
 enum LocalNovelParser {
+    private static let encodingDeclaration = try? NSRegularExpression(
+        pattern: #"(?:<\?xml\s[^>]*\bencoding|<meta\s[^>]*\bcharset)\s*=\s*['"]?\s*([A-Za-z0-9._-]+)"#,
+        options: .caseInsensitive
+    )
+
     static func parse(
         url: URL,
         type: LocalFileType,
@@ -42,7 +48,7 @@ enum LocalNovelParser {
 
     private static func parseHTML(url: URL, fallbackTitle: String) -> EpubParser.ParseResult? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-            let html = TxtBookParser.decodeText(from: data),
+            let html = decodeMarkup(data),
             let document = try? SwiftSoup.parse(html)
         else { return nil }
         let title = (try? document.title()).flatMap { $0.isEmpty ? nil : $0 } ?? fallbackTitle
@@ -63,7 +69,7 @@ enum LocalNovelParser {
         } else {
             data = try? Data(contentsOf: url, options: .mappedIfSafe)
         }
-        guard let data, let xml = TxtBookParser.decodeText(from: data),
+        guard let data, let xml = decodeMarkup(data),
             let document = try? SwiftSoup.parse(xml, "", Parser.xmlParser()),
             let root = try? document.select("FictionBook").first(),
             let bodies = try? root.select("body")
@@ -106,7 +112,7 @@ enum LocalNovelParser {
         let contentPath = isWordDocument ? "word/document.xml" : "content.xml"
         guard let archive = try? Archive(url: url, accessMode: .read),
             let entry = archive[contentPath], let data = extract(entry, from: archive),
-            let xml = TxtBookParser.decodeText(from: data),
+            let xml = decodeMarkup(data),
             let document = try? SwiftSoup.parse(xml, "", Parser.xmlParser()),
             let elements = try? document.select(isWordDocument ? "w|body w|p" : "office|text text|p, office|text text|h")
         else { return nil }
@@ -133,6 +139,22 @@ enum LocalNovelParser {
             fallbackTitle: fallbackTitle,
             isMarkdown: true
         ).map { .init(book: $0) }
+    }
+
+    private static func decodeMarkup(_ data: Data) -> String? {
+        let sample = String(decoding: data.prefix(4096), as: UTF8.self)
+        if let declaration = encodingDeclaration?.firstMatch(
+            in: sample, range: NSRange(sample.startIndex..., in: sample)
+        ), let range = Range(declaration.range(at: 1), in: sample) {
+            let cfEncoding = CFStringConvertIANACharSetNameToEncoding(String(sample[range]) as CFString)
+            if cfEncoding != kCFStringEncodingInvalidId {
+                let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(cfEncoding))
+                if let decoded = String(data: data, encoding: encoding) {
+                    return decoded
+                }
+            }
+        }
+        return TxtBookParser.decodeText(from: data)
     }
 
     private static func extract(_ entry: Entry, from archive: Archive) -> Data? {

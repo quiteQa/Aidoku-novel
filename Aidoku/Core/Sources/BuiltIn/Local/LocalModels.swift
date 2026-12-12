@@ -27,11 +27,23 @@ enum LocalFileType: String, CaseIterable, Sendable {
     case cbz, zip, cbr, cb7, cbt, pdf
     case epub, txt, xtx, md, html, fb2, rtf, docx, odt, mobi, azw, azw3, prc
 
-    static func detect(_ url: URL) -> Self? {
+    static func filenameExtension(for url: URL) -> String {
         let name = url.lastPathComponent.lowercased()
-        return switch url.pathExtension.lowercased() {
-            case "zip" where name.hasSuffix(".fb2.zip"): .fb2
-            case "gz" where name.hasSuffix(".tar.gz"): .cbt
+        for compoundExtension in ["fb2.zip", "tar.gz"] where name.hasSuffix("." + compoundExtension) {
+            return String(url.lastPathComponent.suffix(compoundExtension.count))
+        }
+        return url.pathExtension
+    }
+
+    static func filenameStem(for url: URL) -> String {
+        let fileExtension = filenameExtension(for: url)
+        return fileExtension.isEmpty ? url.lastPathComponent : String(url.lastPathComponent.dropLast(fileExtension.count + 1))
+    }
+
+    static func detect(_ url: URL) -> Self? {
+        switch filenameExtension(for: url).lowercased() {
+            case "fb2.zip": .fb2
+            case "tar.gz": .cbt
             case "htm", "xhtml": .html
             case "markdown": .md
             case "rar": .cbr

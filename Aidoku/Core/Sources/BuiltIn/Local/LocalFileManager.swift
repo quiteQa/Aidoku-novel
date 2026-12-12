@@ -365,32 +365,30 @@ extension LocalFileManager {
         if skipUpload {
             destURL = url
         } else {
-            // get new name for file if necessary
-            let newFile = if let chapterName {
+            let fileExtension = LocalFileType.filenameExtension(for: url)
+            let fileStem = if let chapterName {
                 if chapterName.isEmpty {
                     if let volume, let chapter {
-                        "volume_\(volume)_chapter_\(chapter).\(url.pathExtension)"
+                        "volume_\(volume)_chapter_\(chapter)"
                     } else if let volume {
-                        "volume_\(volume).\(url.pathExtension)"
+                        "volume_\(volume)"
                     } else if let chapter {
-                        "chapter_\(chapter).\(url.pathExtension)"
+                        "chapter_\(chapter)"
                     } else {
-                        "\(resolvedMangaId).\(url.pathExtension)"
+                        resolvedMangaId
                     }
                 } else {
-                    "\(chapterName).\(url.pathExtension)"
+                    chapterName
                 }
             } else {
-                url.lastPathComponent
+                LocalFileType.filenameStem(for: url)
             }
 
-            // Copy the chapter file to Documents/Local/<mangaId>.
-            var newDestURL = mangaFolder.appendingPathComponent(newFile)
+            // Keep compound extensions such as .tar.gz intact after a rename.
+            var newDestURL = mangaFolder.appendingPathComponent("\(fileStem).\(fileExtension)")
             var counter = 1
             while newDestURL.exists {
-                // if the file already exists, append a number to the name
-                let name = newFile.removingExtension() + " (\(counter)).\(url.pathExtension)"
-                newDestURL = mangaFolder.appendingPathComponent(name)
+                newDestURL = mangaFolder.appendingPathComponent("\(fileStem) (\(counter)).\(fileExtension)")
                 counter += 1
             }
             destURL = newDestURL

@@ -85,7 +85,7 @@ enum LocalComicArchive {
             guard result == ARCHIVE_OK || result == ARCHIVE_WARN, let header else {
                 throw LocalFileManagerError.cannotReadArchive
             }
-            guard Int(archive_entry_filetype(header)) == Int(AE_IFREG),
+            guard aidoku_archive_entry_is_regular(header) != 0,
                 archive_entry_hardlink(header) == nil,
                 let pathname = archive_entry_pathname_utf8(header) ?? archive_entry_pathname(header),
                 let path = pagePath(String(cString: pathname)), paths.insert(path).inserted

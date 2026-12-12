@@ -2,8 +2,20 @@
 #ifndef AIDOKU_ARCHIVE_CONFIG_H
 #define AIDOKU_ARCHIVE_CONFIG_H
 
-#include <sys/types.h>
+/* Make the platform types and constants visible with Clang modules enabled. */
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
 
 #define __LIBARCHIVE_CONFIG_H_INCLUDED 1
 #define HAVE_ZLIB_H 1

@@ -229,7 +229,7 @@
 "IMPORT" = "Import";
 "IMPORT_FILE" = "Import File";
 "LOCAL_FILE_IMPORT" = "Local File Import";
-"LOCAL_FILE_IMPORT_TEXT" = "Import a PDF, EPUB, TXT, XTX, Markdown, CBZ, or ZIP file.";
+"LOCAL_FILE_IMPORT_TEXT" = "Import an e-book, PDF, or comic archive from your device.";
 "CHAPTER_TITLE" = "Chapter Title";
 "SERIES_TITLE" = "Series Title";
 "DESCRIPTION" = "Description";

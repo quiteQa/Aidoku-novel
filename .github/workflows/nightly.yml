@@ -7,6 +7,8 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Get commit SHA
         id: commitinfo
         run: echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"

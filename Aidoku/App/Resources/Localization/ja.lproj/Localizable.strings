@@ -368,7 +368,7 @@
 "LOCAL_FILES" = "ローカルファイル";
 "LOCAL_FILES_TAGLINE" = "ローカルファイルから読む";
 "IMPORT" = "インポート";
-"LOCAL_FILE_IMPORT_TEXT" = "PDF、EPUB、TXT、XTX、Markdown、CBZ、ZIP ファイルをインポートできます。";
+"LOCAL_FILE_IMPORT_TEXT" = "端末から電子書籍、PDF、コミックアーカイブをインポートできます。";
 "CHAPTER_TITLE" = "章タイトル";
 "SERIES_TITLE" = "作品名";
 "DESCRIPTION" = "詳細";

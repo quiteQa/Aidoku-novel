@@ -6,6 +6,7 @@
 //
 
 import UIKit
+import UniformTypeIdentifiers
 
 enum LocalFileManagerError: Error {
     case invalidFileType
@@ -22,32 +23,51 @@ struct LocalSeriesInfo: Hashable {
     let chapterCount: Int
 }
 
-enum LocalFileType: Hashable, Sendable {
-    case cbz
-    case zip
-    case pdf
-    case epub
-    case txt
-    case xtx
-    case md
+enum LocalFileType: String, CaseIterable, Sendable {
+    case cbz, zip, cbr, cb7, cbt, pdf
+    case epub, txt, xtx, md, html, fb2, rtf, docx, odt, mobi, azw, azw3, prc
+
+    static func detect(_ url: URL) -> Self? {
+        let name = url.lastPathComponent.lowercased()
+        return switch url.pathExtension.lowercased() {
+            case "zip" where name.hasSuffix(".fb2.zip"): .fb2
+            case "gz" where name.hasSuffix(".tar.gz"): .cbt
+            case "htm", "xhtml": .html
+            case "markdown": .md
+            case "rar": .cbr
+            case "7z": .cb7
+            case "tar", "tgz": .cbt
+            case let fileExtension: Self(rawValue: fileExtension)
+        }
+    }
+
+    static var documentPickerTypes: [UTType] {
+        var types: [UTType] = [.zip, .pdf, .epub, .plainText, .html, .rtf]
+        let extensions = allCases.map(\.rawValue) + ["htm", "xhtml", "markdown", "rar", "7z", "tar", "tgz", "gz"]
+        types.append(contentsOf: extensions.compactMap { UTType(filenameExtension: $0) })
+        return types
+    }
 
     var localizedName: String {
         switch self {
             case .cbz: NSLocalizedString("CBZ_NAME")
             case .zip: NSLocalizedString("ZIP_NAME")
-            case .pdf: "PDF"
             case .epub: NSLocalizedString("EPUB_NAME")
             case .txt: NSLocalizedString("TXT_NAME")
-            case .xtx: "XTX"
             case .md: NSLocalizedString("MD_NAME")
+            default: rawValue.uppercased()
         }
     }
 
     var isNovelFormat: Bool {
         switch self {
-            case .epub, .txt, .xtx, .md: true
-            case .cbz, .zip, .pdf: false
+            case .cbz, .zip, .cbr, .cb7, .cbt, .pdf: false
+            default: true
         }
+    }
+
+    var requiresArchiveConversion: Bool {
+        self == .cbr || self == .cb7 || self == .cbt
     }
 }
 

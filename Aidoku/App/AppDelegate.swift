@@ -207,6 +207,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         MangaManager.shared.register()
 
         ReaderTemporaryPageStore.removeAllSessions()
+        LocalComicArchive.clearCache()
 
         Task {
             await SourceManager.shared.start()
@@ -606,7 +607,7 @@ extension AppDelegate {
                     )
                 }
             }
-        } else if LocalFileManager.allowedFileExtensions.contains(url.pathExtension.lowercased()) {
+        } else if url.isFileURL, LocalFileType.detect(url) != nil {
             Task {
                 if !SourceManager.shared.store.localSourceInstalled {
                     await SourceManager.shared.createCustomSource(.local)

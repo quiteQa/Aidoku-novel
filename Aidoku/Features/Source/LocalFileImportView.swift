@@ -134,16 +134,7 @@ extension LocalFileImportView.ContentView {
             }
             .sheet(isPresented: $importing) {
                 DocumentPickerView(
-                    allowedContentTypes: [
-                        .init(filenameExtension: "cbz")!,
-                        .zip,
-                        .pdf,
-                        .epub,
-                        .plainText,
-                        .init(importedAs: "app.aidoku.Aidoku.xtx", conformingTo: .plainText),
-                        .init(filenameExtension: "md") ?? .plainText,
-                        .init(filenameExtension: "markdown") ?? .plainText
-                    ],
+                    allowedContentTypes: LocalFileType.documentPickerTypes,
                     onDocumentsPicked: { urls in
                         guard let url = urls.first else {
                             loadingImport = false

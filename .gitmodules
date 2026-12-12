@@ -1,0 +1,6 @@
+[submodule "Vendor/BookFormats/libarchive"]
+	path = Vendor/BookFormats/libarchive
+	url = https://github.com/libarchive/libarchive.git
+[submodule "Vendor/BookFormats/libmobi"]
+	path = Vendor/BookFormats/libmobi
+	url = https://github.com/bfabiszewski/libmobi.git

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FBA970001CDD446291010005 /* BookFormats in Frameworks */ = {isa = PBXBuildFile; productRef = FBA970001CDD446291010003 /* BookFormats */; };
+		FBA970001CDD446291010006 /* SevenZip in Frameworks */ = {isa = PBXBuildFile; productRef = FBA970001CDD446291010004 /* SevenZip */; };
 		EE7A41CB2F5CF7710044AF4C /* CHoshiDicts in Frameworks */ = {isa = PBXBuildFile; productRef = EE7A41CA2F5CF7710044AF4C /* CHoshiDicts */; };
 		FB17114B296770CC00AD523D /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = FB17114A296770CC00AD523D /* NukeUI */; };
 		FB2C83992E43F074003CA85F /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = FB2C83982E43F074003CA85F /* SwiftSoup */; };
@@ -68,6 +70,8 @@
 				FBE53F0C29CC015E00899601 /* AsyncDisplayKit in Frameworks */,
 				FB7B7ED8278CE949001E6EAF /* ZIPFoundation in Frameworks */,
 				FB2C83992E43F074003CA85F /* SwiftSoup in Frameworks */,
+				FBA970001CDD446291010005 /* BookFormats in Frameworks */,
+				FBA970001CDD446291010006 /* SevenZip in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -150,6 +154,8 @@
 				FBAED40B2E3A762800B81E74 /* SwiftUIIntrospect */,
 				FB2C83982E43F074003CA85F /* SwiftSoup */,
 				EE7A41CA2F5CF7710044AF4C /* CHoshiDicts */,
+				FBA970001CDD446291010003 /* BookFormats */,
+				FBA970001CDD446291010004 /* SevenZip */,
 			);
 			productName = "Aidoku (iOS)";
 			productReference = FB1B4835277CE1920056D02C /* Aidoku.app */;
@@ -257,6 +263,8 @@
 				FBAED40A2E3A762800B81E74 /* XCRemoteSwiftPackageReference "swiftui-introspect" */,
 				FB2C83972E43F074003CA85F /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 				EE7A41EF2F5D20000044AF4C /* XCRemoteSwiftPackageReference "hoshidicts" */,
+				FBA970001CDD446291010001 /* XCLocalSwiftPackageReference "BookFormats" */,
+				FBA970001CDD446291010002 /* XCRemoteSwiftPackageReference "SevenZip.swift" */,
 			);
 			productRefGroup = FB1B4836277CE1920056D02C /* Products */;
 			projectDirPath = "";
@@ -660,7 +668,22 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		FBA970001CDD446291010001 /* XCLocalSwiftPackageReference "BookFormats" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Vendor/BookFormats;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
+		FBA970001CDD446291010002 /* XCRemoteSwiftPackageReference "SevenZip.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mtgto/SevenZip.swift";
+			requirement = {
+				kind = exactVersion;
+				version = 0.5.0;
+			};
+		};
 		EE7A41EF2F5D20000044AF4C /* XCRemoteSwiftPackageReference "hoshidicts" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/Manhhao/hoshidicts.git";
@@ -736,6 +759,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		FBA970001CDD446291010003 /* BookFormats */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FBA970001CDD446291010001 /* XCLocalSwiftPackageReference "BookFormats" */;
+			productName = BookFormats;
+		};
+		FBA970001CDD446291010004 /* SevenZip */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FBA970001CDD446291010002 /* XCRemoteSwiftPackageReference "SevenZip.swift" */;
+			productName = SevenZip;
+		};
 		EE7A41CA2F5CF7710044AF4C /* CHoshiDicts */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = EE7A41EF2F5D20000044AF4C /* XCRemoteSwiftPackageReference "hoshidicts" */;

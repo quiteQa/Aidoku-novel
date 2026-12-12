@@ -75,12 +75,25 @@ enum MediaContentType: Int16, Codable, CaseIterable, Hashable, Sendable {
         "txt",
         "xtx",
         "md",
-        "markdown"
+        "markdown",
+        "html",
+        "htm",
+        "xhtml",
+        "fb2",
+        "fb2.zip",
+        "rtf",
+        "docx",
+        "odt",
+        "mobi",
+        "azw",
+        "azw3",
+        "prc"
     ]
 
     static func isNovelFile(_ url: URL?) -> Bool {
         guard let url else { return false }
         return novelFileExtensions.contains(url.pathExtension.lowercased())
+            || url.lastPathComponent.lowercased().hasSuffix(".fb2.zip")
     }
 
     private static func isNovelMediaType(_ value: Substring) -> Bool {

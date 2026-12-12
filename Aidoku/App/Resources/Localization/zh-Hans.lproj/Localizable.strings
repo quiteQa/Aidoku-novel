@@ -400,7 +400,7 @@
 "LOCAL_FILES_SETUP" = "本地来源设置";
 "IMPORT_FILE" = "导入文件";
 "LOCAL_FILE_IMPORT" = "本地文件导入";
-"LOCAL_FILE_IMPORT_TEXT" = "支持导入 PDF、EPUB、TXT、XTX、Markdown、CBZ 和 ZIP 文件。";
+"LOCAL_FILE_IMPORT_TEXT" = "从设备导入小说、PDF 或漫画压缩包。";
 "CHAPTER_TITLE" = "章节标题";
 "SERIES_TITLE" = "系列标题";
 "DESCRIPTION" = "简介";

@@ -11,7 +11,8 @@ A free and open source manga reading application for iOS, iPadOS, and macOS.
 ## Features
 
 - No ads
-- Local file reading (CBZ)
+- Local comics (CBZ/ZIP, CBR/RAR, CB7/7z, CBT/TAR and TAR.GZ) and PDF reading
+- Local novels (EPUB, TXT, Markdown, FB2, HTML, RTF, DOCX, ODT, and DRM-free MOBI/AZW/AZW3)
 - Built-in reading service providers (Komga, Kavita, Suwayomi)
 - WASM external source system
 - Downloads
@@ -35,6 +36,8 @@ We have an AltStore repo that contains the latest releases ipa. You can copy the
 The latest ipa file will always be available from the [releases page](https://github.com/Aidoku/Aidoku/releases). Nightly ipas are also built on each commit, but it's not recommended to use these since they may have in-progress changes that could cause issues when updating later.
 
 ## Contributing
+
+Run `git submodule update --init` before opening the Xcode project to fetch the pinned libarchive and libmobi sources.
 
 Aidoku is still in a beta phase, and there are a lot of planned features and fixes. If you're interested in contributing, I'd first recommend checking with me on [Discord](https://discord.gg/kh2PYT8V8d) in the app development channel.
 

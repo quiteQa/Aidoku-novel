@@ -18,11 +18,8 @@ actor LocalFileManager {
     private var lastScanTime = Date.distantPast
     private var scanTask: Task<Void, Never>?
 
-    static let allowedArchiveExtensions = Set(["cbz", "zip"])
     static let allowedImageExtensions = Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "jxl"])
     static let allowedTextExtensions = Set(["txt", "md"])
-    static let allowedNovelExtensions = allowedTextExtensions.union(["epub", "xtx", "markdown"])
-    static let allowedFileExtensions = allowedArchiveExtensions.union(allowedNovelExtensions).union(["pdf"])
     static let allowedPageExtensions = allowedImageExtensions.union(allowedTextExtensions)
 
     private var localFolderFileDescriptor: CInt?
@@ -52,12 +49,9 @@ extension LocalFileManager {
         }
 
         // ensure the file is one we can parse
-        let pathExtension = url.pathExtension.lowercased()
-        guard Self.allowedFileExtensions.contains(pathExtension) else {
-            return nil
-        }
+        guard let fileType = LocalFileType.detect(url) else { return nil }
 
-        if pathExtension == "pdf" {
+        if fileType == .pdf {
             guard let document = LocalPDF.document(at: url) else { return nil }
             let previews = (1...min(3, document.numberOfPages)).compactMap { pageNumber in
                 document.page(at: pageNumber).flatMap { LocalPDF.render($0, maxDimension: 600) }
@@ -72,10 +66,8 @@ extension LocalFileManager {
             )
         }
 
-        if pathExtension == "epub" {
-            guard let parsed = EpubParser.parse(url: url) else {
-                return nil
-            }
+        if fileType.isNovelFormat {
+            guard let parsed = LocalNovelParser.parse(url: url, type: fileType) else { return nil }
             let cover = parsed.coverImage ?? NovelCoverGenerator.generateCover(
                 title: parsed.book.title,
                 author: parsed.book.authors.first
@@ -85,40 +77,16 @@ extension LocalFileManager {
                 previewImages: [cover],
                 name: url.lastPathComponent,
                 pageCount: parsed.book.chapters.count,
-                fileType: .epub,
-                comicInfo: nil,
-                novelBook: parsed.book
-            )
-        }
-
-        if Self.allowedNovelExtensions.contains(pathExtension) {
-            guard let book = TxtBookParser.parse(url: url) else {
-                return nil
-            }
-            let cover = NovelCoverGenerator.generateCover(
-                title: book.title,
-                author: book.authors.first
-            )
-            let fileType: LocalFileType = switch pathExtension {
-                case "md", "markdown": .md
-                case "xtx": .xtx
-                default: .txt
-            }
-            return ImportFileInfo(
-                url: url,
-                previewImages: [cover],
-                name: url.lastPathComponent,
-                pageCount: book.chapters.count,
                 fileType: fileType,
                 comicInfo: nil,
-                novelBook: book
+                novelBook: parsed.book
             )
         }
 
         // read zip file
         let archive: Archive
         do {
-            archive = try Archive(url: url, accessMode: .read)
+            archive = try Self.openArchive(at: url, type: fileType)
         } catch {
             return nil
         }
@@ -153,12 +121,6 @@ extension LocalFileManager {
             previewImages = [NovelCoverGenerator.generateCover(title: url.deletingPathExtension().lastPathComponent)]
         }
 
-        let fileType = switch pathExtension {
-            case "cbz": LocalFileType.cbz
-            case "zip": LocalFileType.zip
-            default: LocalFileType.zip
-        }
-
         return ImportFileInfo(
             url: url,
             previewImages: previewImages,
@@ -167,6 +129,15 @@ extension LocalFileManager {
             fileType: fileType,
             comicInfo: ComicInfo.load(from: archive)
         )
+    }
+
+    private static func openArchive(at url: URL, type: LocalFileType?) throws -> Archive {
+        let archiveURL = if let type, type.requiresArchiveConversion {
+            try LocalComicArchive.zipURL(for: url, type: type)
+        } else {
+            url
+        }
+        return try Archive(url: archiveURL, accessMode: .read)
     }
 
     private static func pageEntries(in archive: Archive) -> [Entry] {
@@ -216,8 +187,14 @@ extension LocalFileManager {
         }
 
         let archive: Archive
+        let pageArchiveURL: URL
         do {
-            archive = try Archive(url: archiveURL, accessMode: .read)
+            if let type = LocalFileType.detect(archiveURL), type.requiresArchiveConversion {
+                pageArchiveURL = try LocalComicArchive.zipURL(for: archiveURL, type: type)
+            } else {
+                pageArchiveURL = archiveURL
+            }
+            archive = try Archive(url: pageArchiveURL, accessMode: .read)
         } catch {
             LogManager.logger.error("Failed to read archive: \(error)")
             return []
@@ -248,7 +225,7 @@ extension LocalFileManager {
                 $0.path.localizedStandardCompare($1.path) == .orderedAscending
             }
             .map { entry in
-                AidokuRunner.Page(content: .zipFile(url: archiveURL, filePath: entry.path))
+                AidokuRunner.Page(content: .zipFile(url: pageArchiveURL, filePath: entry.path))
             }
 
         for entry in descriptionFiles {
@@ -306,14 +283,14 @@ extension LocalFileManager {
         let documentsDirectory = FileManager.default.documentDirectory
 
         // ensure the file is one we can parse
-        let pathExtension = url.pathExtension.lowercased()
-        guard Self.allowedFileExtensions.contains(pathExtension) else {
+        guard let fileType = LocalFileType.detect(url) else {
             throw LocalFileManagerError.invalidFileType
         }
 
-        if Self.allowedNovelExtensions.contains(pathExtension) {
+        if fileType.isNovelFormat {
             try await uploadNovelFile(
                 from: url,
+                fileType: fileType,
                 skipUpload: skipUpload,
                 mangaId: mangaId,
                 mangaCoverImage: mangaCoverImage,
@@ -334,7 +311,7 @@ extension LocalFileManager {
         let pdf: CGPDFDocument?
         let archive: Archive?
         let pageEntries: [Entry]
-        if pathExtension == "pdf" {
+        if fileType == .pdf {
             guard let document = LocalPDF.document(at: url) else {
                 throw LocalFileManagerError.cannotReadArchive
             }
@@ -342,7 +319,7 @@ extension LocalFileManager {
             archive = nil
             pageEntries = []
         } else {
-            guard let document = try? Archive(url: url, accessMode: .read) else {
+            guard let document = try? Self.openArchive(at: url, type: fileType) else {
                 throw LocalFileManagerError.cannotReadArchive
             }
             pdf = nil
@@ -517,6 +494,7 @@ extension LocalFileManager {
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func uploadNovelFile(
         from originalURL: URL,
+        fileType: LocalFileType,
         skipUpload: Bool,
         mangaId: String?,
         mangaCoverImage: PlatformImage?,
@@ -598,21 +576,10 @@ extension LocalFileManager {
         }
 
         let assetsFolder = mangaFolder.appendingPathComponent(".assets", isDirectory: true)
-        let parsedBook: ParsedNovelBook
-        var parsedCover: PlatformImage?
-
-        if ext == "epub" {
-            guard let epubResult = EpubParser.parse(url: workingURL, assetsDirectory: assetsFolder) else {
-                throw LocalFileManagerError.cannotReadArchive
-            }
-            parsedBook = epubResult.book
-            parsedCover = epubResult.coverImage
-        } else {
-            guard let txtBook = TxtBookParser.parse(url: workingURL) else {
-                throw LocalFileManagerError.emptyTextContent
-            }
-            parsedBook = txtBook
+        guard let parsed = LocalNovelParser.parse(url: workingURL, type: fileType, assetsDirectory: assetsFolder) else {
+            throw LocalFileManagerError.emptyTextContent
         }
+        let parsedBook = parsed.book
 
         guard !parsedBook.chapters.isEmpty else {
             throw LocalFileManagerError.emptyTextContent
@@ -620,7 +587,7 @@ extension LocalFileManager {
 
         let finalTitle = (mangaName?.isEmpty == false ? mangaName : nil) ?? parsedBook.title
         let finalDesc = (mangaDescription?.isEmpty == false ? mangaDescription : nil) ?? parsedBook.description
-        let coverImage = mangaCoverImage ?? parsedCover ?? NovelCoverGenerator.generateCover(
+        let coverImage = mangaCoverImage ?? parsed.coverImage ?? NovelCoverGenerator.generateCover(
             title: finalTitle,
             author: parsedBook.authors.first
         )
@@ -848,7 +815,7 @@ extension LocalFileManager {
                 let chapterFiles = folder.contents
                     .filter {
                         !$0.isDirectory && !$0.lastPathComponent.hasPrefix(".")
-                            && Self.allowedFileExtensions.contains($0.pathExtension.lowercased())
+                            && LocalFileType.detect($0) != nil
                     }
                     .sorted {
                         $0.path.localizedStandardCompare($1.path) == .orderedAscending

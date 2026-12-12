@@ -56,6 +56,15 @@
       }
     },
     {
+      "identity" : "sevenzip.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mtgto/SevenZip.swift",
+      "state" : {
+        "revision" : "0cd5222205c685f300d817bcedfc879e4083deaa",
+        "version" : "0.5.0"
+      }
+    },
+    {
       "identity" : "swift-markdown-ui",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gonzalezreal/swift-markdown-ui",

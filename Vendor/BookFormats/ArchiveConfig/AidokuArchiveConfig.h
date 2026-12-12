@@ -2,6 +2,8 @@
 #ifndef AIDOKU_ARCHIVE_CONFIG_H
 #define AIDOKU_ARCHIVE_CONFIG_H
 
+#include <sys/types.h>
+
 #define __LIBARCHIVE_CONFIG_H_INCLUDED 1
 #define HAVE_ZLIB_H 1
 #define HAVE_LIBZ 1

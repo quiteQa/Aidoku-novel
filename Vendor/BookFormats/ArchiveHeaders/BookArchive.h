@@ -1,3 +1,6 @@
+#include <sys/types.h>
+#include <sys/stat.h>
+
 #include "../libarchive/libarchive/archive.h"
 #include "../libarchive/libarchive/archive_entry.h"
 

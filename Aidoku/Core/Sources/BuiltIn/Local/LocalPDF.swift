@@ -46,7 +46,7 @@ enum LocalPDF {
 
         let attributes = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let modified = attributes?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-        let cacheKey = "pdf-content-fit-v2-\(url.absoluteString)-\(modified)-\(attributes?.fileSize ?? 0)"
+        let cacheKey = "pdf-content-fit-v3-\(url.absoluteString)-\(modified)-\(attributes?.fileSize ?? 0)"
         return ImageRequest(
             id: cacheKey,
             image: {

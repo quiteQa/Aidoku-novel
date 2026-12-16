@@ -120,13 +120,11 @@ enum LocalPDFRasterizer {
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(bounds)
         let scale = min(bounds.width / region.width, bounds.height / region.height)
-        let destination = CGRect(
-            x: bounds.midX - region.midX * scale,
-            y: bounds.midY - region.midY * scale,
-            width: pageSize.width * scale,
-            height: pageSize.height * scale
-        )
-        context.concatenate(page.getDrawingTransform(.cropBox, rect: destination, rotate: 0, preserveAspectRatio: true))
+        // Apply the viewport zoom directly. The PDF transform positions and rotates the page in its own bounds.
+        context.translateBy(x: bounds.midX - region.midX * scale, y: bounds.midY - region.midY * scale)
+        context.scaleBy(x: scale, y: scale)
+        let pageBounds = CGRect(origin: .zero, size: pageSize)
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: pageBounds, rotate: 0, preserveAspectRatio: true))
         context.drawPDFPage(page)
         return context
     }

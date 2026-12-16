@@ -12,6 +12,25 @@ jobs:
       - name: Get commit SHA
         id: commitinfo
         run: echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test PDF screen fitting
+        run: |
+          pdf_checks="$(mktemp -d)"
+          mkdir -p "$pdf_checks/Sources/Aidoku" "$pdf_checks/Tests/AidokuTests"
+          cp Aidoku/Core/Sources/BuiltIn/Local/LocalPDFRasterizer.swift "$pdf_checks/Sources/Aidoku/"
+          cp AidokuTests/LocalPDFTests.swift "$pdf_checks/Tests/AidokuTests/"
+          cat > "$pdf_checks/Package.swift" <<'SWIFT'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "AidokuPDFChecks",
+              platforms: [.macOS(.v13)],
+              targets: [
+                  .target(name: "Aidoku"),
+                  .testTarget(name: "AidokuTests", dependencies: ["Aidoku"])
+              ]
+          )
+          SWIFT
+          xcrun swift test --package-path "$pdf_checks"
       - name: Build
         run: xcodebuild -scheme "Aidoku" -configuration Release archive -archivePath build/Aidoku.xcarchive -skipPackagePluginValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
       - name: Package ipa

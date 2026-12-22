@@ -9,8 +9,15 @@ import AidokuRunner
 import Foundation
 
 struct KavitaHelper: Sendable {
+    private static let dateFormatterLock = NSLock()
     private static let fractionalFormatter = makeFormatter("yyyy-MM-dd'T'HH:mm:ss.SSSSSSS")
     private static let wholeFormatter = makeFormatter("yyyy-MM-dd'T'HH:mm:ss")
+
+    private static func parseDate(_ string: String) -> Date? {
+        dateFormatterLock.lock()
+        defer { dateFormatterLock.unlock() }
+        return fractionalFormatter.date(from: string) ?? wholeFormatter.date(from: string)
+    }
 
     let sourceKey: String
 
@@ -73,15 +80,7 @@ struct KavitaHelper: Sendable {
         allBaseUrls.append(mainUrl)
         allBaseUrls.append(contentsOf: mirrors.filter { $0 != lastWorkingMirror })
 
-        let session = if !mirrors.isEmpty {
-            URLSession(configuration: {
-                let config = URLSessionConfiguration.default
-                config.timeoutIntervalForRequest = 5 // time out requests after 5s so we can try next mirror
-                return config
-            }())
-        } else {
-            URLSession.shared
-        }
+        let session = mirrors.isEmpty ? URLSession.shared : URLSession.mirrorTimeoutSession
 
         func doRequest(baseUrl: URL) async throws(SourceError) -> T? {
             guard let url = URL(string: path, relativeTo: baseUrl) else {
@@ -109,13 +108,15 @@ struct KavitaHelper: Sendable {
                 return nil
             }
 
+            if T.self == Bool.self, data.isEmpty, (200..<300).contains(response.statusCode), let ok = true as? T {
+                return ok
+            }
+
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .custom({ decoder in
                 let container = try decoder.singleValueContainer()
                 let string = try container.decode(String.self)
-                return Self.fractionalFormatter.date(from: string)
-                    ?? Self.wholeFormatter.date(from: string)
-                    ?? .distantPast
+                return Self.parseDate(string) ?? .distantPast
             })
             if let result = try? decoder.decode(T.self, from: data) as T? {
                 return result

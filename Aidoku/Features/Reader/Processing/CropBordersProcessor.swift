@@ -15,22 +15,20 @@ struct CropBordersProcessor: ImageProcessing {
         "com.github.Aidoku/Aidoku/cropBorders"
     }
 
-    private let whiteThreshold = 0xAA
-    private let blackThreshold = 0x05
+    private let whiteThreshold: UInt8 = 0xAA
+    private let blackThreshold: UInt8 = 0x05
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
-    private let downscale = 0.4
+    private let downscale: CGFloat = 0.4
 
     func process(_ image: PlatformImage) -> PlatformImage? {
         guard let cgImage = image.cgImage else { return image }
 
         return autoreleasepool {
-            let downsampledImage = downsampleImage(image)
-            guard let downsampledCGImage = downsampledImage.cgImage else { return image }
-            let newRect = createCropRect(downsampledCGImage, scale: downscale)
+            let newRect = createCropRect(cgImage, scale: downscale)
             guard !newRect.isEmpty else { return image }
 
             if let croppedImage = cgImage.cropping(to: newRect) {
-                return PlatformImage(cgImage: croppedImage)
+                return PlatformImage(cgImage: croppedImage, scale: image.scale, orientation: image.imageOrientation)
             } else {
                 return image
             }
@@ -38,10 +36,8 @@ struct CropBordersProcessor: ImageProcessing {
     }
 
     func createCropRect(_ cgImage: CGImage, scale: CGFloat = 1) -> CGRect {
-        let height = cgImage.height
-        let width = cgImage.width
-        let heightFloat = CGFloat(height)
-        let widthFloat = CGFloat(width)
+        let width = max(1, Int(round(CGFloat(cgImage.width) * scale)))
+        let height = max(1, Int(round(CGFloat(cgImage.height) * scale)))
 
         guard
             let context = createARGBBitmapContext(width: width, height: height),
@@ -50,55 +46,70 @@ struct CropBordersProcessor: ImageProcessing {
             return CGRect.zero
         }
 
+        context.interpolationQuality = .low
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        var lowX = widthFloat
-        var lowY = heightFloat
-        var highX: CGFloat = 0
-        var highY: CGFloat = 0
+        @inline(__always)
+        func isContentPixel(at x: Int, _ y: Int) -> Bool {
+            let idx = (y * width + x) * 4 // A, R, G, B
+            if data[idx] == 0 { return false }
+            let r = data[idx + 1]
+            let g = data[idx + 2]
+            let b = data[idx + 3]
+            if r > whiteThreshold && g > whiteThreshold && b > whiteThreshold { return false }
+            if r < blackThreshold && g < blackThreshold && b < blackThreshold { return false }
+            return true
+        }
 
-        // Filter through data and look for non-transparent pixels.
-        for y in 0 ..< height {
-            let y = CGFloat(y)
+        // Scan inward from top edge
+        var lowY = height
+        topScan: for y in 0..<height {
+            for x in 0..<width where isContentPixel(at: x, y) {
+                lowY = y
+                break topScan
+            }
+        }
+        guard lowY < height else { return .zero }
 
-            for x in 0 ..< width {
-                let x = CGFloat(x)
-                let pixelIndex = (widthFloat * y + x) * 4 /* 4 for A, R, G, B */
-
-                // crop transparent
-                if data[Int(pixelIndex)] == 0 { continue }
-
-                // crop white
-                if
-                    data[Int(pixelIndex+1)] > whiteThreshold
-                    && data[Int(pixelIndex+2)] > whiteThreshold
-                    && data[Int(pixelIndex+3)] > whiteThreshold
-                {
-                    continue
-                }
-
-                // crop black
-                if
-                    data[Int(pixelIndex+1)] < blackThreshold
-                    && data[Int(pixelIndex+2)] < blackThreshold
-                    && data[Int(pixelIndex+3)] < blackThreshold
-                {
-                    continue
-                }
-
-                lowX = min(x, lowX)
-                highX = max(x, highX)
-
-                lowY = min(y, lowY)
-                highY = max(y, highY)
+        // Scan inward from bottom edge
+        var highY = lowY
+        bottomScan: for y in stride(from: height - 1, through: lowY, by: -1) {
+            for x in 0..<width where isContentPixel(at: x, y) {
+                highY = y
+                break bottomScan
             }
         }
 
-        return CGRect(x: lowX / scale, y: lowY / scale, width: (highX - lowX) / scale, height: (highY - lowY) / scale)
+        // Scan inward from left edge within [lowY...highY]
+        var lowX = width
+        leftScan: for x in 0..<width {
+            for y in lowY...highY where isContentPixel(at: x, y) {
+                lowX = x
+                break leftScan
+            }
+        }
+        guard lowX < width else { return .zero }
+
+        // Scan inward from right edge within [lowY...highY]
+        var highX = lowX
+        rightScan: for x in stride(from: width - 1, through: lowX, by: -1) {
+            for y in lowY...highY where isContentPixel(at: x, y) {
+                highX = x
+                break rightScan
+            }
+        }
+
+        let invScaleX = CGFloat(cgImage.width) / CGFloat(width)
+        let invScaleY = CGFloat(cgImage.height) / CGFloat(height)
+        return CGRect(
+            x: CGFloat(lowX) * invScaleX,
+            y: CGFloat(lowY) * invScaleY,
+            width: CGFloat(highX - lowX) * invScaleX,
+            height: CGFloat(highY - lowY) * invScaleY
+        )
     }
 
     func createARGBBitmapContext(width: Int, height: Int) -> CGContext? {
-
         let bitmapBytesPerRow = width * 4
 
         let context = CGContext(
@@ -112,35 +123,5 @@ struct CropBordersProcessor: ImageProcessing {
         )
 
         return context
-    }
-
-    func downsampleImage(_ image: PlatformImage) -> PlatformImage {
-        guard let data = image.jpegData(compressionQuality: 0) else {
-            return image
-        }
-
-        let finalSize = CGSize(
-            width: CGFloat(round(image.size.width * downscale)),
-            height: CGFloat(round(image.size.height * downscale))
-        )
-
-        let imageSourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let imageSource = CGImageSourceCreateWithData(data as CFData, imageSourceOptions) else {
-            return image
-        }
-
-        let maxDimension = round(max(finalSize.width, finalSize.height))
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension
-        ] as [CFString: Any] as CFDictionary
-
-        guard let output = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) else {
-            return image
-        }
-
-        return PlatformImage(cgImage: output, scale: 1, orientation: image.imageOrientation)
     }
 }

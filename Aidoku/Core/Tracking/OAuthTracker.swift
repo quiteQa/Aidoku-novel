@@ -41,6 +41,10 @@ extension OAuthTracker {
         token = nil
         UserDefaults.standard.removeObject(forKey: "Tracker.\(id).oauth")
         UserDefaults.standard.removeObject(forKey: "Tracker.\(id).token")
+        let client = oauthClient
+        Task {
+            await client.setTokens(nil)
+        }
     }
 
     func getAuthenticationUrl() async -> URL? {

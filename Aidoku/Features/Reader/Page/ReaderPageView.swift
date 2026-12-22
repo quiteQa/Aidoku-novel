@@ -220,8 +220,9 @@ extension ReaderPageView {
     func setPageImage(url: URL, context: PageContext? = nil, sourceId: String? = nil) async -> Bool {
         // remove text view if it exists
         if let textView {
+            textView.willMove(toParent: nil)
             textView.view.removeFromSuperview()
-            textView.didMove(toParent: nil)
+            textView.removeFromParent()
             self.textView = nil
         }
 
@@ -267,15 +268,18 @@ extension ReaderPageView {
         imageTask = ImagePipeline.shared.loadImage(
             with: request,
             progress: { [weak self] _, completed, total in
-                guard let self else { return }
+                guard let self, total > 0 else { return }
                 self.progressView.setProgress(value: Float(completed) / Float(total), withAnimation: false)
             },
             completion: { _ in }
         )
-        // hide progress view when task completes
+        // hide progress view and resume any pending continuation when task ends
         defer {
             progressView.isHidden = true
             imageTask = nil
+            if let pendingCompletion = completion {
+                pendingCompletion(imageView.image != nil)
+            }
         }
         do {
             let response = try await imageTask?.response
@@ -314,8 +318,9 @@ extension ReaderPageView {
     func setPageImage(base64: String, key: Int) async -> Bool {
         // remove text view if it exists
         if let textView {
+            textView.willMove(toParent: nil)
             textView.view.removeFromSuperview()
-            textView.didMove(toParent: nil)
+            textView.removeFromParent()
             self.textView = nil
         }
 
@@ -392,8 +397,9 @@ extension ReaderPageView {
 
         // remove text view if it exists
         if let textView {
+            textView.willMove(toParent: nil)
             textView.view.removeFromSuperview()
-            textView.didMove(toParent: nil)
+            textView.removeFromParent()
             self.textView = nil
         }
 

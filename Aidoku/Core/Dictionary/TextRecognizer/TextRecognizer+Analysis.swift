@@ -31,12 +31,18 @@ extension TextRecognizer {
         do {
             let results = try await request.perform(on: cgImage)
             return results.compactMap { observation in
-                guard
-                    let candidate = observation.topCandidates(1).first,
-                    case let characters = recognizedCharacters(from: candidate),
-                    case let text = characters.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
-                    !text.isEmpty, !characters.isEmpty
-                        else {
+                guard let candidate = observation.topCandidates(1).first else {
+                    return nil
+                }
+                var characters = recognizedCharacters(from: candidate)
+                while let first = characters.first, first.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    characters.removeFirst()
+                }
+                while let last = characters.last, last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    characters.removeLast()
+                }
+                let text = characters.map(\.text).joined()
+                guard !text.isEmpty, !characters.isEmpty else {
                     return nil
                 }
                 return .init(

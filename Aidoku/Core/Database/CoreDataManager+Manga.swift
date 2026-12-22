@@ -161,6 +161,7 @@ extension CoreDataManager {
         let request = MangaObject.fetchRequest()
         request.predicate = NSPredicate(format: "id == %@ AND sourceId == %@", mangaId.mangaKey, mangaId.sourceKey)
         request.fetchLimit = 1
+        request.returnsObjectsAsFaults = false
         request.propertiesToFetch = ["viewer"]
         return Int((try? context.fetch(request))?.first?.viewer ?? -1)
     }
@@ -178,6 +179,7 @@ extension CoreDataManager {
         let request = MangaObject.fetchRequest()
         request.predicate = NSPredicate(format: "id == %@ AND sourceId == %@", mangaId.mangaKey, mangaId.sourceKey)
         request.fetchLimit = 1
+        request.returnsObjectsAsFaults = false
         request.propertiesToFetch = ["chapterFlags", "langFilter", "scanlatorFilter"]
         let object = (try? context.fetch(request))?.first
         return ChapterFilters(

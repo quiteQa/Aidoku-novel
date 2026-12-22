@@ -88,16 +88,16 @@ final class MyAnimeListTracker: OAuthTracker {
     }
 
     func search(title: String, includeNsfw: Bool) async throws -> [TrackSearchItem] {
-        try await api.search(query: title).data.concurrentMap { node -> TrackSearchItem in
-            let details = try? await self.api.getMangaDetails(id: node.node.id)
+        try await api.search(query: title).data.map { entry in
+            let details = entry.node
             return TrackSearchItem(
-                id: String(node.node.id),
-                title: details?.title,
-                coverUrl: details?.mainPicture?.large,
-                description: details?.synopsis,
-                status: self.getPublishingStatus(statusString: details?.status ?? ""),
-                type: self.getMediaType(typeString: details?.mediaType ?? ""),
-                tracked: details?.myListStatus != nil
+                id: String(details.id),
+                title: details.title,
+                coverUrl: details.mainPicture?.large,
+                description: details.synopsis,
+                status: self.getPublishingStatus(statusString: details.status ?? ""),
+                type: self.getMediaType(typeString: details.mediaType ?? ""),
+                tracked: details.myListStatus != nil
             )
         }
     }

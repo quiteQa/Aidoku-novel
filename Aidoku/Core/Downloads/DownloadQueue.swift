@@ -26,6 +26,9 @@ actor DownloadQueue {
     private var completedDownloads: Int = 0
     private var bgTask: ProgressReporting?
     private var sendCancelNotification = true
+    private var queueEmptyContinuations: [CheckedContinuation<Bool, Never>] = []
+    private let jsonEncoder = JSONEncoder()
+    private let jsonDecoder = JSONDecoder()
 
     private static let taskIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".download"
 
@@ -175,9 +178,13 @@ actor DownloadQueue {
                 $0.chapterIdentifier == chapter
             }) {
                 queue[chapter.sourceKey]?.remove(at: queueItem)
+                if queue[chapter.sourceKey]?.isEmpty == true {
+                    queue.removeValue(forKey: chapter.sourceKey)
+                }
             }
         }
         NotificationCenter.default.post(name: .downloadsCancelled, object: chapters)
+        notifyQueueEmptyIfNeeded()
         saveQueueState()
     }
 
@@ -193,6 +200,7 @@ actor DownloadQueue {
                 }
                 .forEach { $0.removeItem() }
         }
+        notifyQueueEmptyIfNeeded()
         saveQueueState()
     }
 
@@ -204,6 +212,7 @@ actor DownloadQueue {
         }
         queue = [:]
         NotificationCenter.default.post(name: .downloadsCancelled, object: nil)
+        notifyQueueEmptyIfNeeded()
         saveQueueState()
     }
 
@@ -217,14 +226,14 @@ actor DownloadQueue {
     }
 
     func saveQueueState() {
-        let queueData = try? JSONEncoder().encode(queue)
+        let queueData = try? jsonEncoder.encode(queue)
         UserDefaults.standard.set(queueData, forKey: "Data.downloadQueueState")
     }
 
     func loadQueueState() async {
         guard
             let queueData = UserDefaults.standard.data(forKey: "Data.downloadQueueState"),
-            let queueState = try? JSONDecoder().decode([String: [Download]].self, from: queueData)
+            let queueState = try? jsonDecoder.decode([String: [Download]].self, from: queueData)
         else {
             return
         }
@@ -247,11 +256,35 @@ actor DownloadQueue {
 }
 
 extension DownloadQueue {
+    private func waitForQueueEmpty() async -> Bool {
+        guard !queue.isEmpty else { return true }
+        return await withCheckedContinuation { continuation in
+            queueEmptyContinuations.append(continuation)
+        }
+    }
+
+    private func notifyQueueEmptyIfNeeded() {
+        guard queue.isEmpty else { return }
+        resumeQueueEmptyContinuations(completed: true)
+    }
+
+    private func resumeQueueEmptyContinuations(completed: Bool) {
+        guard !queueEmptyContinuations.isEmpty else { return }
+        let continuations = queueEmptyContinuations
+        queueEmptyContinuations.removeAll()
+        for continuation in continuations {
+            continuation.resume(returning: completed)
+        }
+    }
+
     private func setBackgroundTask(_ task: ProgressReporting?) {
         bgTask = task
         totalDownloads = queue.values.reduce(0) { $0 + $1.count }
         completedDownloads = 0
         bgTask?.progress.totalUnitCount = Int64(totalDownloads)
+        if task == nil {
+            resumeQueueEmptyContinuations(completed: false)
+        }
     }
 
 #if !targetEnvironment(simulator)
@@ -275,12 +308,9 @@ extension DownloadQueue {
                 await self.setBackgroundTask(task)
                 await self.initAndResumeTasks()
 
-                // wait until downloads complete
-                while true {
-                    if await self.queue.isEmpty {
-                        break
-                    }
-                }
+                // wait until downloads complete without busy-waiting
+                let completed = await self.waitForQueueEmpty()
+                guard completed else { return }
 
                 await self.setBackgroundTask(nil)
 
@@ -302,6 +332,7 @@ extension DownloadQueue: DownloadTaskDelegate {
     func taskFinished(task: DownloadTask) async {
         tasks.removeValue(forKey: task.id)
         queue.removeValue(forKey: task.id)
+        notifyQueueEmptyIfNeeded()
         saveQueueState()
     }
 
@@ -327,6 +358,7 @@ extension DownloadQueue: DownloadTaskDelegate {
         } else {
             queue[download.chapterIdentifier.sourceKey] = sourceDownloads
         }
+        notifyQueueEmptyIfNeeded()
         saveQueueState()
         progressBlocks.removeValue(forKey: download.chapterIdentifier)
         if sendCancelNotification {

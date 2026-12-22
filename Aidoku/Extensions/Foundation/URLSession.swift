@@ -39,9 +39,26 @@ extension URLSession {
 }
 
 extension URLSession {
-    static func withTimeoutInterval(_ interval: TimeInterval) -> URLSession {
+    static let mirrorTimeoutSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 5
+        return URLSession(configuration: config)
+    }()
+
+    static let sourceListSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
+        return URLSession(configuration: config)
+    }()
+
+    static func withTimeoutInterval(_ interval: TimeInterval) -> URLSession {
+        if interval == 15 {
+            return sourceListSession
+        } else if interval == 5 {
+            return mirrorTimeoutSession
+        }
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = interval
         return URLSession(configuration: config)
     }
 }

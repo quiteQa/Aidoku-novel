@@ -110,7 +110,11 @@ extension OAuthClient {
     }
 
     func saveTokens() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(tokens), forKey: "Tracker.\(id).oauth")
+        if let tokens {
+            UserDefaults.standard.set(try? JSONEncoder().encode(tokens), forKey: "Tracker.\(id).oauth")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "Tracker.\(id).oauth")
+        }
     }
 
     func setTokens(_ response: OAuthResponse?) {

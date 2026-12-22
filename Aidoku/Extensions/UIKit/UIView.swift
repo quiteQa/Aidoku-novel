@@ -65,27 +65,46 @@ extension UIScrollView {
 }
 
 extension UIView {
+    private static var noClipSubclasses: [ObjectIdentifier: AnyClass] = [:]
+
     func forceNoClip() {
         let originalClass: AnyClass = object_getClass(self)!
-        let subclassName = "\(originalClass)_ClipsToBoundsSwizzled_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-        guard let subclass = objc_allocateClassPair(originalClass, subclassName, 0) else { return }
+        let originalName = NSStringFromClass(originalClass)
+        guard !originalName.contains("_ClipsToBoundsSwizzled") else { return }
 
-        let setterSelector = #selector(setter: UIView.clipsToBounds)
-        let method = class_getInstanceMethod(UIView.self, setterSelector)!
-        let types = method_getTypeEncoding(method)
-
-        let imp: @convention(c) (UIView, Selector, Bool) -> Void = { view, selector, _ in
-            let superClass: AnyClass = class_getSuperclass(object_getClass(view))!
-            if let superSetter = class_getInstanceMethod(superClass, selector) {
-                let superIMP = method_getImplementation(superSetter)
-                typealias SetterType = @convention(c) (UIView, Selector, Bool) -> Void
-                let casted = unsafeBitCast(superIMP, to: SetterType.self)
-                casted(view, selector, false)
-            }
+        let key = ObjectIdentifier(originalClass)
+        if let cachedSubclass = Self.noClipSubclasses[key] {
+            object_setClass(self, cachedSubclass)
+            return
         }
 
-        class_replaceMethod(subclass, setterSelector, unsafeBitCast(imp, to: IMP.self), types)
-        objc_registerClassPair(subclass)
+        let subclassName = "\(originalName)_ClipsToBoundsSwizzled"
+        let subclass: AnyClass
+        if let existingClass = objc_getClass(subclassName) as? AnyClass {
+            subclass = existingClass
+        } else {
+            guard let allocated = objc_allocateClassPair(originalClass, subclassName, 0) else { return }
+
+            let setterSelector = #selector(setter: UIView.clipsToBounds)
+            let method = class_getInstanceMethod(UIView.self, setterSelector)!
+            let types = method_getTypeEncoding(method)
+
+            let imp: @convention(c) (UIView, Selector, Bool) -> Void = { view, selector, _ in
+                let superClass: AnyClass = class_getSuperclass(object_getClass(view))!
+                if let superSetter = class_getInstanceMethod(superClass, selector) {
+                    let superIMP = method_getImplementation(superSetter)
+                    typealias SetterType = @convention(c) (UIView, Selector, Bool) -> Void
+                    let casted = unsafeBitCast(superIMP, to: SetterType.self)
+                    casted(view, selector, false)
+                }
+            }
+
+            class_replaceMethod(allocated, setterSelector, unsafeBitCast(imp, to: IMP.self), types)
+            objc_registerClassPair(allocated)
+            subclass = allocated
+        }
+
+        Self.noClipSubclasses[key] = subclass
         object_setClass(self, subclass)
     }
 }

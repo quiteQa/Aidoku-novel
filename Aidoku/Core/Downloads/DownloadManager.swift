@@ -240,6 +240,8 @@ extension DownloadManager {
 
     /// Remove downloads for specified chapters.
     func delete(chapters: [ChapterIdentifier]) async {
+        var removedChaptersByManga: [MangaIdentifier: [ChapterIdentifier]] = [:]
+
         for chapter in chapters {
             let directory = cache.directory(for: chapter)
             let archiveURL = directory.appendingPathExtension("cbz")
@@ -250,20 +252,24 @@ extension DownloadManager {
                 archiveURL.removeItem()
                 tmpDirectory.removeItem()
                 await cache.remove(chapter: chapter)
+                removedChaptersByManga[chapter.mangaIdentifier, default: []].append(chapter)
+            }
+        }
 
-                // check if all chapters have been removed (then remove manga directory)
-                let manga = chapter.mangaIdentifier
-                let hasRemainingChapters = cache.directory(for: manga)
-                    .contentsIncludingHidden
-                    .contains {
-                        guard $0.isDirectory || $0.pathExtension == "cbz" else { return false }
-                        guard $0.lastPathComponent.hasPrefix(DownloadCache.tmpDirectoryPrefix) else { return true }
-                        // a failed download counts as remaining
-                        return cache.hasFailureMarker(inTmpDirectory: $0)
-                    }
-                if !hasRemainingChapters {
-                    await deleteChapters(for: manga)
-                } else {
+        // Check once per manga whether all chapters have been removed
+        for (manga, removedChapters) in removedChaptersByManga {
+            let hasRemainingChapters = cache.directory(for: manga)
+                .contentsIncludingHidden
+                .contains {
+                    guard $0.isDirectory || $0.pathExtension == "cbz" else { return false }
+                    guard $0.lastPathComponent.hasPrefix(DownloadCache.tmpDirectoryPrefix) else { return true }
+                    // a failed download counts as remaining
+                    return cache.hasFailureMarker(inTmpDirectory: $0)
+                }
+            if !hasRemainingChapters {
+                await deleteChapters(for: manga)
+            } else {
+                for chapter in removedChapters {
                     NotificationCenter.default.post(name: .downloadRemoved, object: chapter)
                 }
             }
@@ -577,8 +583,8 @@ extension DownloadManager {
         // check for ComicInfo.xml in any subdirectory
         for subdirectory in directory.contents where subdirectory.isDirectory || subdirectory.pathExtension == "cbz" {
             do {
-                if directory.pathExtension == "cbz" {
-                    if let comicInfo = ComicInfo.load(from: directory) {
+                if subdirectory.pathExtension == "cbz" {
+                    if let comicInfo = ComicInfo.load(from: subdirectory) {
                         return comicInfo
                     }
                 } else {

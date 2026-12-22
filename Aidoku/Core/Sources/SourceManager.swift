@@ -122,8 +122,8 @@ extension SourceManager {
     }
 
     func startSourceListsReload(skipUpdateNotification: Bool = false) {
-        if let loadSourcesTask {
-            loadSourcesTask.cancel()
+        if let loadSourceListsTask {
+            loadSourceListsTask.cancel()
             finishSourceListStreams()
         }
 
@@ -457,6 +457,9 @@ extension SourceManager {
 
         // download and unzip source aix
         guard let temporaryDirectory = FileManager.default.createTemporaryDirectory() else { return nil }
+        defer {
+            try? FileManager.default.removeItem(at: temporaryDirectory)
+        }
         var secured = false
         var fileUrl = url
         if !fileUrl.isFileURL {

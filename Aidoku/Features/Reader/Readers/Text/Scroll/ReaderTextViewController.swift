@@ -13,7 +13,7 @@ class ReaderTextViewController: BaseViewController {
     let viewModel: ReaderTextViewModel
 
     var readingMode: ReadingMode = .rtl
-    var delegate: (any ReaderHoldingDelegate)?
+    weak var delegate: (any ReaderHoldingDelegate)?
 
     // MARK: - Multi-chapter section tracking for infinite scroll
 
@@ -47,6 +47,7 @@ class ReaderTextViewController: BaseViewController {
     private var pendingScrollRestore = false
     private var isReportingProgress = false
     private var lastReportedPage = 0
+    private var lastReportedProgress: CGFloat = -1
     private var needsPageCountUpdate = false
 
     /// Tracks the last known safe area insets so we can compensate content offset
@@ -222,26 +223,25 @@ class ReaderTextViewController: BaseViewController {
         scrollView.addSubview(nextView)
         nextTransitionView = nextView
 
-        // Build the initial section from viewModel.pages
-        var hostingControllers: [UIHostingController<ReaderTextView>] = []
-        let pagesToUse = viewModel.pages.isEmpty ? [viewModel.pages.first].compactMap { $0 } : viewModel.pages
-        for page in pagesToUse {
-            let hc = createHostingController(page: page)
-            addChild(hc)
-            hc.didMove(toParent: self)
-            hostingControllers.append(hc)
-            contentStackView.addArrangedSubview(hc.view)
-        }
-        // Ensure at least one hosting controller
-        if hostingControllers.isEmpty {
-            let hc = createHostingController(page: nil)
-            addChild(hc)
-            hc.didMove(toParent: self)
-            hostingControllers.append(hc)
-            contentStackView.addArrangedSubview(hc.view)
-        }
-
+        // Build the initial section from viewModel.pages if a chapter is already available
         if let ch = chapter ?? viewModel.chapter {
+            var hostingControllers: [UIHostingController<ReaderTextView>] = []
+            let pagesToUse = viewModel.pages.isEmpty ? [viewModel.pages.first].compactMap { $0 } : viewModel.pages
+            for page in pagesToUse {
+                let hc = createHostingController(page: page)
+                addChild(hc)
+                hc.didMove(toParent: self)
+                hostingControllers.append(hc)
+                contentStackView.addArrangedSubview(hc.view)
+            }
+            if hostingControllers.isEmpty {
+                let hc = createHostingController(page: nil)
+                addChild(hc)
+                hc.didMove(toParent: self)
+                hostingControllers.append(hc)
+                contentStackView.addArrangedSubview(hc.view)
+            }
+
             sections.append(ChapterSection(
                 chapter: ch, pages: pagesToUse,
                 hostingControllers: hostingControllers
@@ -346,8 +346,10 @@ class ReaderTextViewController: BaseViewController {
             return
         }
 
-        for hc in allHostingControllers {
-            hc.view.invalidateIntrinsicContentSize()
+        if #unavailable(iOS 16.0) {
+            for hc in allHostingControllers {
+                hc.view.invalidateIntrinsicContentSize()
+            }
         }
 
         let transHeight = transitionPageHeight
@@ -735,6 +737,7 @@ extension ReaderTextViewController {
 
         hasReachedEnd = false
         lastReportedPage = 0
+        lastReportedProgress = -1
 
         // Recalculate virtual pages for the new section and report to toolbar.
         // Use a deferred update so hosting controller frames are finalized first.
@@ -855,9 +858,13 @@ extension ReaderTextViewController: UIScrollViewDelegate {
         let sectionEndY = startY + height
         if scrollView.contentOffset.y + screenHeight >= sectionEndY - 50 && !hasReachedEnd {
             hasReachedEnd = true
+            lastReportedPage = currentPage
+            lastReportedProgress = progress
             delegate?.setCurrentPage(currentPage, position: Double(progress))
             delegate?.setCompleted()
-        } else {
+        } else if currentPage != lastReportedPage || abs(progress - lastReportedProgress) >= 0.01 {
+            lastReportedPage = currentPage
+            lastReportedProgress = progress
             delegate?.setCurrentPage(currentPage, position: Double(progress))
         }
     }

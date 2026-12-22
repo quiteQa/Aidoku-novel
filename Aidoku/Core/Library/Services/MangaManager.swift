@@ -63,13 +63,14 @@ actor MangaManager {
         let sorted = sortAscending ? chapters : chapters.reversed()
 
         return sorted.first(where: { chapter in
-            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-            let isDownloaded = DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
-            let isUnlocked = !chapter.locked || isDownloaded
             let history = readingHistory[chapter.id]
             let isCompleted = history?.page ?? 0 == -1
-
-            return isUnlocked && !isCompleted
+            guard !isCompleted else { return false }
+            if !chapter.locked {
+                return true
+            }
+            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
+            return DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
         })
     }
 
@@ -79,9 +80,13 @@ actor MangaManager {
         fallbackChapters: [AidokuRunner.Chapter]? = nil,
         fetchIfNeeded: Bool = false
     ) async -> (chapters: [AidokuRunner.Chapter], nextChapter: AidokuRunner.Chapter?) {
-        let readingHistory = await CoreDataManager.shared.getReadingHistory(mangaId: mangaId)
-        var chapters = await CoreDataManager.shared.getChapters(mangaId: mangaId)
-            .map { $0.toNew() }
+        let (readingHistory, storedChapters, filters) = await CoreDataManager.shared.container.performBackgroundTask { context in
+            let history = CoreDataManager.shared.getReadingHistory(mangaId: mangaId, context: context)
+            let chapters = CoreDataManager.shared.getChapters(mangaId: mangaId, context: context).map { $0.toNewChapter() }
+            let filters = CoreDataManager.shared.getMangaChapterFilters(mangaId: mangaId, context: context)
+            return (history, chapters, filters)
+        }
+        var chapters = storedChapters
 
         // chapters are only stored for manga in the library, so fall back to the ones we have loaded
         if chapters.isEmpty {
@@ -96,13 +101,6 @@ actor MangaManager {
                 )
                 chapters = updatedManga?.chapters ?? []
             }
-        }
-
-        let filters = await CoreDataManager.shared.container.performBackgroundTask { context in
-            CoreDataManager.shared.getMangaChapterFilters(
-                mangaId: mangaId,
-                context: context
-            )
         }
         let sortOption = ChapterSortOption(flags: filters.flags)
         let sortAscending = filters.flags & ChapterFlagMask.sortAscending != 0
@@ -881,6 +879,7 @@ extension MangaManager {
                     mangaId: newManga.identifier,
                     context: context
                 )
+                try? context.save()
                 return true
             }
             if !inLibrary {

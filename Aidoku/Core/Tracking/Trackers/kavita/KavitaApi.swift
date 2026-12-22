@@ -8,9 +8,20 @@
 import Foundation
 
 actor KavitaApi {
+    private struct ChapterInfoResponse: Decodable {
+        let libraryId: Int
+        let volumeId: Int
+        let pages: Int
+    }
+
+    private var chapterInfoCache: [String: ChapterInfoResponse] = [:]
+
     func getState(sourceKey: String, seriesId: String) async throws -> TrackState? {
         let helper = KavitaHelper(sourceKey: sourceKey)
-        let volumes: [KavitaVolume] = try await helper.request(path: "api/Series/volumes?seriesId=\(seriesId)")
+        async let volumesRequest: [KavitaVolume] = helper.request(path: "api/Series/volumes?seriesId=\(seriesId)")
+        async let latestChapterRequest: KavitaVolume.Chapter? = try? helper.request(path: "api/Tachiyomi/latest-chapter?seriesId=\(seriesId)")
+
+        let (volumes, latestChapter) = (try await volumesRequest, await latestChapterRequest)
 
         var totalVolumes = 0
         var totalChapters = 0
@@ -33,8 +44,6 @@ actor KavitaApi {
                 totalChapters = max(totalChapters, chapterMax)
             }
         }
-
-        let latestChapter: KavitaVolume.Chapter? = try? await helper.request(path: "api/Tachiyomi/latest-chapter?seriesId=\(seriesId)")
 
         return .init(
             lastReadChapter: latestChapter.flatMap { chapter -> Float? in
@@ -70,12 +79,15 @@ actor KavitaApi {
     ) async throws {
         let helper = KavitaHelper(sourceKey: sourceKey)
 
-        struct Response: Decodable {
-            let libraryId: Int
-            let volumeId: Int
-            let pages: Int
+        let cacheKey = "\(sourceKey)#\(chapterId)"
+        let response: ChapterInfoResponse
+        if let cached = chapterInfoCache[cacheKey] {
+            response = cached
+        } else {
+            let fetched: ChapterInfoResponse = try await helper.request(path: "api/reader/chapter-info?chapterId=\(chapterId)")
+            chapterInfoCache[cacheKey] = fetched
+            response = fetched
         }
-        let response: Response = try await helper.request(path: "api/reader/chapter-info?chapterId=\(chapterId)")
 
         let pageNum = if progress.completed {
             response.pages + 1
@@ -98,8 +110,8 @@ actor KavitaApi {
             pageNum: pageNum - 1
         )
 
-        // newer versions return an empty response instead of a bool, so we ignore the thrown error
-        let _: Bool? = try? await helper.request(
+        // newer versions return an empty 2xx response instead of a bool, handled by KavitaHelper
+        let _: Bool = try await helper.request(
             path: "api/reader/progress",
             method: .POST,
             body: JSONEncoder().encode(payload)

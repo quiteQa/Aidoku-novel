@@ -327,11 +327,16 @@ extension WasmStd {
     var object_set: (Int32, Int32, Int32, Int32) -> Void {
         { descriptor, key, keyLen, value in
             guard descriptor >= 0, keyLen >= 0, value >= 0 else { return }
-            if let keyString = self.globalStore.readString(offset: key, length: keyLen),
-               var object = self.globalStore.readStdValue(descriptor) as? [String: Any?],
-               let valueToSet = self.globalStore.readStdValue(value) {
+            guard
+                let keyString = self.globalStore.readString(offset: key, length: keyLen),
+                let valueToSet = self.globalStore.readStdValue(value),
+                let raw = self.globalStore.stdDescriptors.removeValue(forKey: descriptor)
+            else { return }
+            if var object = raw as? [String: Any?] {
                 object[keyString] = valueToSet
                 self.globalStore.stdDescriptors[descriptor] = object
+            } else {
+                self.globalStore.stdDescriptors[descriptor] = raw
             }
         }
     }
@@ -339,10 +344,15 @@ extension WasmStd {
     var object_remove: (Int32, Int32, Int32) -> Void {
         { descriptor, key, keyLen in
             guard descriptor >= 0, keyLen >= 0 else { return }
-            if let keyString = self.globalStore.readString(offset: key, length: keyLen),
-               var object = self.globalStore.readStdValue(descriptor) as? [String: Any?] {
+            guard
+                let keyString = self.globalStore.readString(offset: key, length: keyLen),
+                let raw = self.globalStore.stdDescriptors.removeValue(forKey: descriptor)
+            else { return }
+            if var object = raw as? [String: Any?] {
                 object.removeValue(forKey: keyString)
                 self.globalStore.stdDescriptors[descriptor] = object
+            } else {
+                self.globalStore.stdDescriptors[descriptor] = raw
             }
         }
     }
@@ -393,11 +403,13 @@ extension WasmStd {
     var array_set: (Int32, Int32, Int32) -> Void {
         { descriptor, index, value in
             guard descriptor >= 0, value >= 0, index >= 0 else { return }
-            if var array = self.globalStore.readStdValue(descriptor) as? [Any?],
-               let valueToSet = self.globalStore.readStdValue(value),
-               index < array.count {
+            guard let valueToSet = self.globalStore.readStdValue(value) else { return }
+            guard let raw = self.globalStore.stdDescriptors.removeValue(forKey: descriptor) else { return }
+            if var array = raw as? [Any?], index < array.count {
                 array[Int(index)] = valueToSet
                 self.globalStore.stdDescriptors[descriptor] = array
+            } else {
+                self.globalStore.stdDescriptors[descriptor] = raw
             }
         }
     }
@@ -405,10 +417,13 @@ extension WasmStd {
     var array_append: (Int32, Int32) -> Void {
         { descriptor, value in
             guard descriptor >= 0, value >= 0 else { return }
-            if var array = self.globalStore.readStdValue(descriptor) as? [Any?],
-               let valueToAppend = self.globalStore.readStdValue(value) {
+            guard let valueToAppend = self.globalStore.readStdValue(value) else { return }
+            guard let raw = self.globalStore.stdDescriptors.removeValue(forKey: descriptor) else { return }
+            if var array = raw as? [Any?] {
                 array.append(valueToAppend)
                 self.globalStore.stdDescriptors[descriptor] = array
+            } else {
+                self.globalStore.stdDescriptors[descriptor] = raw
             }
         }
     }
@@ -416,10 +431,12 @@ extension WasmStd {
     var array_remove: (Int32, Int32) -> Void {
         { descriptor, index in
             guard descriptor >= 0, index >= 0 else { return }
-            if var array = self.globalStore.readStdValue(descriptor) as? [Any?] {
-                guard index < array.count else { return }
+            guard let raw = self.globalStore.stdDescriptors.removeValue(forKey: descriptor) else { return }
+            if var array = raw as? [Any?], index < array.count {
                 array.remove(at: Int(index))
                 self.globalStore.stdDescriptors[descriptor] = array
+            } else {
+                self.globalStore.stdDescriptors[descriptor] = raw
             }
         }
     }

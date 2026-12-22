@@ -63,7 +63,7 @@ extension TextRecognizer {
                 continue
             }
 
-            guard startOffset < clusterObservation.characters.count else { continue }
+            guard startOffset < clusterObservation.characters.count, startOffset < text.count else { continue }
 
             let startIndex = text.index(text.startIndex, offsetBy: startOffset)
             lookupSlice += String(text[startIndex...])

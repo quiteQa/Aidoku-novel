@@ -145,11 +145,11 @@ extension KomgaSearchCondition: Encodable {
                 try container.encode(ConditionValue(operator: exclude ? "isNot" : "is", value: id), forKey: .seriesId)
             case .seriesStatus(let status, let exclude):
                 try container.encode(ConditionValue(operator: exclude ? "isNot" : "is", value: status.rawValue), forKey: .seriesStatus)
-            case .sharingLabel(let genre, let exclude):
-                if genre.isEmpty {
-                    try container.encode(ConditionValue<String>(operator: exclude ? "isNull" : "isNotNull"), forKey: .genre)
+            case .sharingLabel(let label, let exclude):
+                if label.isEmpty {
+                    try container.encode(ConditionValue<String>(operator: exclude ? "isNull" : "isNotNull"), forKey: .sharingLabel)
                 } else {
-                    try container.encode(ConditionValue(operator: exclude ? "isNot" : "is", value: genre), forKey: .genre)
+                    try container.encode(ConditionValue(operator: exclude ? "isNot" : "is", value: label), forKey: .sharingLabel)
                 }
             case .tag(let tag, let exclude):
                 if tag.isEmpty {

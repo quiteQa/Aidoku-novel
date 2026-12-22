@@ -38,11 +38,13 @@ extension URL {
             at: self,
             includingPropertiesForKeys: [.contentModificationDateKey]
         ) {
-            return urls.sorted {
-                ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast)
-                >
-                ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date.distantPast)
-            }
+            return urls
+                .map { url in
+                    let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                    return (url, date)
+                }
+                .sorted { $0.1 > $1.1 }
+                .map(\.0)
         }
         return self.contents
     }
@@ -106,6 +108,7 @@ extension FileManager {
             .totalFileSizeKey,
             .fileSizeKey
         ]
+        let keySet = Set(keys)
         guard let enumerator = self.enumerator(
             at: url,
             includingPropertiesForKeys: keys,
@@ -117,7 +120,7 @@ extension FileManager {
 
         var size: Int64 = 0
         for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else {
+            guard let values = try? fileURL.resourceValues(forKeys: keySet), values.isRegularFile == true else {
                 continue
             }
             size += Int64(

@@ -22,7 +22,6 @@ opt_in_rules:
   - unneeded_parentheses_in_closure_argument
   - vertical_parameter_alignment_on_call
   - yoda_condition
-  - nslocalizedstring_key
   - unused_setter_value
   - optional_enum_case_matching
   - prefer_self_type_over_type_of_self

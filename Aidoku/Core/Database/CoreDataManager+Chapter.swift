@@ -117,53 +117,71 @@ extension CoreDataManager {
     ) -> [ChapterObject] {
         guard let manga = getManga(mangaId: mangaId, context: context) else { return [] }
 
-        var newChapters = Array(chapters.enumerated())
+        // Map first occurrence of each chapter id to preserve existing deduplication semantics
+        var incomingById: [String: (offset: Int, chapter: AidokuRunner.Chapter)] = [:]
+        incomingById.reserveCapacity(chapters.count)
+        for (offset, chapter) in chapters.enumerated() where incomingById[chapter.id] == nil {
+            incomingById[chapter.id] = (offset, chapter)
+        }
 
-        // update existing chapter objects
+        // Update existing chapter objects in O(N)
         let chapterObjects = getChapters(mangaId: mangaId, context: context)
-        var chapterIds: Set<String> = Set()
+        var survivingIds = Set<String>()
+        survivingIds.reserveCapacity(chapterObjects.count)
         for object in chapterObjects {
-            if let newChapter = newChapters.first(where: { $0.element.id == object.id }) {
-                let (inserted, _) = chapterIds.insert(object.id)
-                if !inserted {
-                    context.delete(object) // remove duplicates
-                }
-                let becameUnlocked = object.locked && !newChapter.element.locked
+            if let newChapter = incomingById[object.id] {
+                let becameUnlocked = object.locked && !newChapter.chapter.locked
                 if becameUnlocked {
                     context.delete(object) // treat unlocked chapters as new ones
                 } else {
-                    object.load(
-                        from: newChapter.element,
-                        mangaId: mangaId,
-                        sourceOrder: newChapter.offset
-                    )
-                    object.manga = manga
-                    newChapters.removeAll { $0.element.id == object.id }
+                    let (inserted, _) = survivingIds.insert(object.id)
+                    if !inserted {
+                        context.delete(object) // remove duplicates
+                    } else {
+                        object.load(
+                            from: newChapter.chapter,
+                            mangaId: mangaId,
+                            sourceOrder: newChapter.offset
+                        )
+                        object.manga = manga
+                        incomingById.removeValue(forKey: object.id)
+                    }
                 }
             } else {
                 context.delete(object)
             }
         }
 
-        // create new chapter objects
-        var newChaptersCreated = [ChapterObject]()
-        for (offset, chapter) in newChapters where !hasChapter(
-            chapterId: .init(
-                sourceKey: mangaId.sourceKey,
-                mangaKey: mangaId.mangaKey,
-                chapterKey: chapter.id
-            ),
-            context: context
-        ) {
-            if let chapterObject = createChapter(
-                chapter,
+        guard !incomingById.isEmpty else { return [] }
+
+        // Prefetch all history objects for this manga once instead of N queries
+        let existingHistories = getHistoryForManga(mangaId: mangaId, context: context)
+        var historyByChapterId: [String: HistoryObject] = [:]
+        historyByChapterId.reserveCapacity(existingHistories.count)
+        for history in existingHistories where historyByChapterId[history.chapterId] == nil {
+            historyByChapterId[history.chapterId] = history
+        }
+
+        // Create new chapter objects in original order
+        var newChaptersCreated: [ChapterObject] = []
+        newChaptersCreated.reserveCapacity(incomingById.count)
+        var createdIds = Set<String>()
+        for (offset, chapter) in chapters.enumerated() {
+            guard
+                !survivingIds.contains(chapter.id),
+                incomingById[chapter.id] != nil,
+                createdIds.insert(chapter.id).inserted
+            else { continue }
+
+            let object = ChapterObject(context: context)
+            object.load(
+                from: chapter,
                 mangaId: mangaId,
-                sourceOrder: offset,
-                mangaObject: manga,
-                context: context
-            ) {
-                newChaptersCreated.append(chapterObject)
-            }
+                sourceOrder: offset
+            )
+            object.manga = manga
+            object.history = historyByChapterId[chapter.id]
+            newChaptersCreated.append(object)
         }
         return newChaptersCreated
     }

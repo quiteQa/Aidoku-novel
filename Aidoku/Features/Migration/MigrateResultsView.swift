@@ -115,8 +115,8 @@ struct MigrateResultsView: View {
 
 extension MigrateResultsView {
     func remove(manga: AidokuRunner.Manga) {
-        selectedSeries.removeAll { $0.key == manga.key }
         let key = manga.identifier
+        selectedSeries.removeAll { $0.identifier == key }
         newChapters.removeValue(forKey: key)
         migratedManga.removeValue(forKey: key)
         states.removeValue(forKey: key)

@@ -42,6 +42,7 @@ class ReaderViewController: BaseObservingViewController {
         }
     }
     private var forceStartPage: Int?
+    private var completedChapterKeys: Set<String> = []
     private var currentPage = 1
     private var currentPosition: Double?
     private var sessionReadPages: Set<Int> = []
@@ -401,9 +402,6 @@ class ReaderViewController: BaseObservingViewController {
                 }
             }
         }
-        addObserver(forName: "Reader.autoScroll") { [weak self] _ in
-            self?.updateAutoScrollButton()
-        }
         addObserver(forName: AppSettings.reader.autoScrollPosition.key) { [weak self] _ in
             guard let self else { return }
             let visible = self.reader is ReaderWebtoonViewController && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
@@ -717,7 +715,7 @@ extension ReaderViewController {
                 }
         }
 
-        if !(reader is ReaderTextViewController) {
+        if !(reader is ReaderTextViewController) && !(reader is ReaderPagedTextViewController) {
             switch readingMode {
                 case .ltr, .rtl, .vertical:
                     setReader(.paged)
@@ -1114,7 +1112,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 self.descriptionButtonController.view.alpha = 1
             }
-        } else {
+        } else if !descriptionButtonController.view.isHidden {
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 self.descriptionButtonController.view.alpha = 0
             } completion: { _ in
@@ -1178,6 +1176,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
 
     func setCompleted() {
         guard !AppSettings.general.incognitoMode.get() else { return }
+        guard completedChapterKeys.insert(chapter.key).inserted else { return }
 
         Task { [chaptersToMark] in
             await HistoryManager.shared.addHistory(
@@ -1186,7 +1185,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
             )
         }
 
-        if AppSettings.downloads.deleteDownloadAfterReading.get() {
+        if AppSettings.downloads.deleteDownloadAfterReading.get(), !chaptersToRemoveDownload.contains(chapter) {
             chaptersToRemoveDownload.append(chapter)
         }
     }

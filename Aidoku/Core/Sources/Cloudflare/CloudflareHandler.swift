@@ -75,7 +75,10 @@ actor CloudflareHandler: NSObject {
             return false
         }
 
-        guard let html = String(data: data, encoding: .utf8) else { return false }
+        guard
+            let html = String(data: data, encoding: .utf8),
+            html.contains("challenge-error-title") || html.contains("challenge-error-text")
+        else { return false }
         do {
             let doc = try SwiftSoup.parse(html)
             if try doc.getElementById("challenge-error-title") != nil {

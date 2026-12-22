@@ -41,6 +41,8 @@ class ReaderPagedTextViewController: BaseObservingViewController {
     private var currentCharacterOffset = 0  // Character offset for position restoration after repagination
     private var isLoadingChapter = false  // Prevent race conditions
     private var lastPaginationSize: CGSize = .zero  // Track size to avoid repagination loops
+    private var cachedTextChapterKey: String?
+    private var cachedChapterText: String?
 
     /// Fixed text insets used by child page view controllers.
     /// Computed once during pagination and kept constant so text doesn't shift
@@ -106,7 +108,7 @@ class ReaderPagedTextViewController: BaseObservingViewController {
             self?.refreshPages()
         }
 
-        // Text reader settings
+        // Layout-affecting text reader settings
         let textSettingChanged: (Notification) -> Void = { [weak self] _ in
             self?.updateTextConfig()
         }
@@ -114,11 +116,39 @@ class ReaderPagedTextViewController: BaseObservingViewController {
             "Reader.textFontSize",
             "Reader.textLineSpacing",
             "Reader.textHorizontalPadding",
-            "Reader.textFontFamily",
-            ReaderTextTheme.changeNotification
+            "Reader.textFontFamily"
         ] {
             addObserver(forName: key, using: textSettingChanged)
         }
+
+        // Theme color changes do not alter layout geometry; recolor in place
+        addObserver(forName: ReaderTextTheme.changeNotification) { [weak self] _ in
+            self?.applyThemeColorChange()
+        }
+    }
+
+    private func applyThemeColorChange() {
+        guard !pages.isEmpty else { return }
+        let newTextColor = ReaderTextTheme.getCurrentText()
+        pages = pages.map { page in
+            let mutable = NSMutableAttributedString(attributedString: page.attributedContent)
+            let fullRange = NSRange(location: 0, length: mutable.length)
+            mutable.enumerateAttribute(.foregroundColor, in: fullRange) { value, range, _ in
+                if let color = value as? UIColor, color == UIColor.secondaryLabel {
+                    return
+                }
+                mutable.addAttribute(.foregroundColor, value: newTextColor, range: range)
+            }
+            return TextPage(
+                id: page.id,
+                attributedContent: mutable,
+                markdownContent: page.markdownContent,
+                range: page.range
+            )
+        }
+        let anchorOffset = currentCharacterOffset
+        move(toPage: currentPageIndex, animated: false)
+        currentCharacterOffset = anchorOffset
     }
 
     private func updateTextConfig() {
@@ -163,14 +193,18 @@ class ReaderPagedTextViewController: BaseObservingViewController {
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
             guard let self else { return }
 
+            var layoutChanged = false
             if self.usesAutoPageLayout {
                 let newUsesDouble = size.width > size.height
                 if newUsesDouble != self.usesDoublePages {
                     self.usesDoublePages = newUsesDouble
+                    layoutChanged = true
                 }
             }
 
-            self.repaginate()
+            if layoutChanged || self.lastPaginationSize != self.view.bounds.size {
+                self.repaginate()
+            }
         }
     }
 
@@ -256,6 +290,7 @@ class ReaderPagedTextViewController: BaseObservingViewController {
             let language = chapter?.language ?? viewModel.source?.languages.first
             // Check if any source page has a description
             let sourceHasDescription = viewModel.pages.contains { $0.hasDescription }
+            let sourceDescription = sourceHasDescription ? viewModel.pages.compactMap({ $0.description }).first : nil
             let placeholderPages: [Page] = pages.map { textPage in
                 var page = Page(
                     sourceId: sourceId,
@@ -268,8 +303,8 @@ class ReaderPagedTextViewController: BaseObservingViewController {
                 if sourceHasDescription {
                     page.hasDescription = true
                     // Copy the actual description from source pages if available
-                    if let desc = viewModel.pages.compactMap({ $0.description }).first {
-                        page.description = desc
+                    if let sourceDescription {
+                        page.description = sourceDescription
                     }
                 }
                 return page
@@ -352,6 +387,11 @@ class ReaderPagedTextViewController: BaseObservingViewController {
             return text
         }
 
+        let cacheKey = chapter?.key ?? page.imageURL ?? page.zipURL
+        if let cacheKey, cachedTextChapterKey == cacheKey, let cachedChapterText {
+            return cachedChapterText
+        }
+
         // Load text from ZIP archive (for downloaded chapters)
         guard
             let zipURLString = page.zipURL,
@@ -374,6 +414,10 @@ class ReaderPagedTextViewController: BaseObservingViewController {
                 }
             )
             let text = String(data: data, encoding: .utf8)
+            if let cacheKey, let text {
+                cachedTextChapterKey = cacheKey
+                cachedChapterText = text
+            }
             return text
         } catch {
             return nil

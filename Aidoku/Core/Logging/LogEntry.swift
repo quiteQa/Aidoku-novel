@@ -12,6 +12,7 @@ struct LogEntry {
     let type: LogType
     let message: String
 
+    private static let dateFormatterLock = NSLock()
     private static let dateFormatter: DateFormatter = {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "MM/dd HH:mm:ss.SSS"
@@ -19,6 +20,9 @@ struct LogEntry {
     }()
 
     func formatted() -> String {
-        "[\(Self.dateFormatter.string(from: date))] \(type != .default ? "[\(type.toString())] " : "")\(message)"
+        Self.dateFormatterLock.lock()
+        let timestamp = Self.dateFormatter.string(from: date)
+        Self.dateFormatterLock.unlock()
+        return "[\(timestamp)] \(type != .default ? "[\(type.toString())] " : "")\(message)"
     }
 }

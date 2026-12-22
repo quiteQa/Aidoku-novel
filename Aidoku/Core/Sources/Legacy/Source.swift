@@ -131,14 +131,16 @@ class Source: Identifiable {
     }
 
     var printFunction: (Int32, Int32) -> Void {
-        { string, length in
+        { [weak self] string, length in
+            guard let self else { return }
             LogManager.logger.log(self.globalStore.readString(offset: string, length: length) ?? "")
         }
     }
 
     // needed for assemblyscript
     var abort: (Int32, Int32, Int32, Int32) -> Void {
-        { msg, fileName, line, column in
+        { [weak self] msg, fileName, line, column in
+            guard let self else { return }
             let messageLength = self.globalStore.readBytes(offset: msg - 4, length: 1)?.first ?? 0
             let fileLength = self.globalStore.readBytes(offset: fileName - 4, length: 1)?.first ?? 0
 

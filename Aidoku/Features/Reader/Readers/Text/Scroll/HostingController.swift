@@ -14,7 +14,7 @@ final class HostingController<Content: View>: UIHostingController<Content> {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !suppressInvalidation {
+        if #unavailable(iOS 16.0), !suppressInvalidation {
             self.view.invalidateIntrinsicContentSize()
         }
     }

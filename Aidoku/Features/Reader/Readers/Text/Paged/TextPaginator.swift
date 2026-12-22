@@ -7,6 +7,7 @@
 //  font settings, and line spacing.
 //
 
+import ImageIO
 import UIKit
 
 /// Represents a single page of paginated text
@@ -55,6 +56,89 @@ struct PaginationConfig {
 
 /// Main pagination engine
 class TextPaginator {
+    private static let sentenceEnders = CharacterSet(charactersIn: ".!?")
+
+    private struct StyleCache {
+        let baseFont: UIFont
+        let monoFont: UIFont
+        let baseAttributes: [NSAttributedString.Key: Any]
+        let newlineString: NSAttributedString
+        let listItemParagraphStyle: NSParagraphStyle
+        let blockQuoteParagraphStyle: NSParagraphStyle
+        let codeBlockParagraphStyle: NSParagraphStyle
+        let headerParagraphStyle: NSParagraphStyle
+        var headerFonts: [Int: UIFont] = [:]
+
+        init(config: PaginationConfig) {
+            let baseFont = config.font
+            self.baseFont = baseFont
+            self.monoFont = UIFont.monospacedSystemFont(ofSize: config.fontSize * 0.9, weight: .regular)
+
+            let baseAttrs: [NSAttributedString.Key: Any] = [
+                .font: baseFont,
+                .paragraphStyle: config.paragraphStyle,
+                .foregroundColor: ReaderTextTheme.getCurrentText()
+            ]
+            self.baseAttributes = baseAttrs
+            self.newlineString = NSAttributedString(string: "\n", attributes: baseAttrs)
+
+            let listStyle = NSMutableParagraphStyle()
+            listStyle.lineSpacing = config.lineSpacing
+            listStyle.headIndent = config.fontSize * 1.5
+            listStyle.firstLineHeadIndent = 0
+            listStyle.paragraphSpacing = config.paragraphSpacing / 3
+            listStyle.tabStops = [NSTextTab(textAlignment: .left, location: config.fontSize * 1.5)]
+            self.listItemParagraphStyle = listStyle
+
+            let quoteStyle = NSMutableParagraphStyle()
+            quoteStyle.lineSpacing = config.lineSpacing
+            quoteStyle.headIndent = config.fontSize * 1.5
+            quoteStyle.firstLineHeadIndent = config.fontSize * 1.5
+            quoteStyle.paragraphSpacing = config.paragraphSpacing
+            self.blockQuoteParagraphStyle = quoteStyle
+
+            let codeStyle = NSMutableParagraphStyle()
+            codeStyle.lineSpacing = config.lineSpacing * 0.75
+            codeStyle.paragraphSpacing = config.paragraphSpacing
+            codeStyle.headIndent = config.fontSize * 0.75
+            codeStyle.firstLineHeadIndent = config.fontSize * 0.75
+            self.codeBlockParagraphStyle = codeStyle
+
+            let headerStyle = NSMutableParagraphStyle()
+            headerStyle.lineSpacing = config.lineSpacing
+            headerStyle.paragraphSpacingBefore = config.paragraphSpacing
+            headerStyle.paragraphSpacing = config.paragraphSpacing / 2
+            self.headerParagraphStyle = headerStyle
+        }
+
+        mutating func headerFont(for level: Int, config: PaginationConfig) -> UIFont {
+            if let cached = headerFonts[level] {
+                return cached
+            }
+            let sizeMultiplier: CGFloat = switch level {
+            case 1: 1.75
+            case 2: 1.5
+            case 3: 1.25
+            case 4: 1.15
+            case 5: 1.1
+            default: 1.05
+            }
+            let headerFontSize = config.fontSize * sizeMultiplier
+            var font: UIFont
+            if config.fontName == "San Francisco" || config.fontName == "System" {
+                font = UIFont.systemFont(ofSize: headerFontSize, weight: .bold)
+            } else {
+                font = UIFont(name: config.fontName, size: headerFontSize)
+                    ?? UIFont.systemFont(ofSize: headerFontSize)
+                if let boldDescriptor = font.fontDescriptor.withSymbolicTraits(.traitBold) {
+                    font = UIFont(descriptor: boldDescriptor, size: headerFontSize)
+                }
+            }
+            headerFonts[level] = font
+            return font
+        }
+    }
+
     private var config: PaginationConfig
     private var pageSize: CGSize = .zero
 
@@ -99,17 +183,22 @@ class TextPaginator {
     /// Convert markdown to NSAttributedString using Apple's built-in CommonMark parser,
     /// then apply custom styling (fonts, paragraph styles, list formatting) from `config`.
     private func markdownToAttributedString(_ markdown: String) -> NSAttributedString {
+        var styleCache = StyleCache(config: config)
+
         // Parse the full CommonMark document via Apple's AttributedString API
         guard let parsed = try? AttributedString(
             markdown: markdown,
             options: .init(interpretedSyntax: .full)
         ) else {
             // Fallback: plain text with base styling
-            return NSAttributedString(string: markdown, attributes: config.attributes)
+            return NSAttributedString(string: markdown, attributes: styleCache.baseAttributes)
         }
 
         let result = NSMutableAttributedString()
         var lastBlockIdentity: Int?
+
+        result.beginEditing()
+        defer { result.endEditing() }
 
         for run in parsed.runs {
             let text = String(parsed[run.range].characters)
@@ -119,7 +208,7 @@ class TextPaginator {
 
             // Insert paragraph separator when the block changes
             if let current = currentIdentity, current != lastBlockIdentity, result.length > 0 {
-                result.append(NSAttributedString(string: "\n", attributes: config.attributes))
+                result.append(styleCache.newlineString)
             }
 
             // Render inline images (e.g. epub illustrations) as text attachments
@@ -132,9 +221,9 @@ class TextPaginator {
             }
 
             // Determine block-level attributes
-            var runAttrs = config.attributes
+            var runAttrs = styleCache.baseAttributes
             if let intent = blockIntent {
-                mergeBlockAttributes(into: &runAttrs, intent: intent)
+                mergeBlockAttributes(into: &runAttrs, intent: intent, cache: &styleCache)
 
                 // Insert list bullet/number at the start of a new list item block
                 if let current = currentIdentity, current != lastBlockIdentity {
@@ -146,7 +235,7 @@ class TextPaginator {
 
             // Apply inline styling on top of block attributes
             if let inline = inlineIntent {
-                mergeInlineAttributes(into: &runAttrs, intent: inline)
+                mergeInlineAttributes(into: &runAttrs, intent: inline, cache: styleCache)
             }
 
             // Preserve hyperlinks
@@ -161,16 +250,35 @@ class TextPaginator {
         return result
     }
 
-    /// Build a centered text attachment for an image, scaled to fit the page
-    /// content area so pagination never produces an unfillable page.
+    /// Build a centered text attachment for an image, downsampled and scaled to fit
+    /// the page content area so pagination never produces an unfillable page.
     private func imageAttachmentString(for url: URL) -> NSAttributedString? {
-        guard url.isFileURL, let image = UIImage(contentsOfFile: url.path) else {
-            return nil
-        }
+        guard url.isFileURL else { return nil }
 
         let content = contentSize(for: pageSize)
         let maxWidth = content.width > 50 ? content.width : 300
         let maxHeight = content.height > 50 ? content.height * 0.95 : 400
+        let maxPixelDimension = max(maxWidth, maxHeight) * 3
+
+        let image: UIImage?
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                image = UIImage(cgImage: cgImage)
+            } else {
+                image = UIImage(contentsOfFile: url.path)
+            }
+        } else {
+            image = UIImage(contentsOfFile: url.path)
+        }
+
+        guard let image else { return nil }
+
         let scale = min(1, maxWidth / max(1, image.size.width), maxHeight / max(1, image.size.height))
 
         let attachment = NSTextAttachment()
@@ -196,66 +304,27 @@ class TextPaginator {
     /// Merge block-level attributes (header, list, quote, code) into the given dictionary.
     private func mergeBlockAttributes(
         into attrs: inout [NSAttributedString.Key: Any],
-        intent: PresentationIntent
+        intent: PresentationIntent,
+        cache: inout StyleCache
     ) {
         for component in intent.components {
             switch component.kind {
             case .header(level: let level):
-                mergeHeaderAttributes(into: &attrs, level: level)
+                attrs[.font] = cache.headerFont(for: level, config: config)
+                attrs[.paragraphStyle] = cache.headerParagraphStyle
             case .listItem:
-                mergeListItemAttributes(into: &attrs)
+                attrs[.paragraphStyle] = cache.listItemParagraphStyle
             case .blockQuote:
-                mergeBlockQuoteAttributes(into: &attrs)
+                attrs[.paragraphStyle] = cache.blockQuoteParagraphStyle
+                attrs[.foregroundColor] = UIColor.secondaryLabel
             case .codeBlock:
-                mergeCodeBlockAttributes(into: &attrs)
+                attrs[.font] = cache.monoFont
+                attrs[.paragraphStyle] = cache.codeBlockParagraphStyle
+                attrs[.foregroundColor] = UIColor.secondaryLabel
             default:
                 break
             }
         }
-    }
-
-    /// Merge header attributes (scaled bold font, extra spacing).
-    private func mergeHeaderAttributes(into attrs: inout [NSAttributedString.Key: Any], level: Int) {
-        let sizeMultiplier: CGFloat = switch level {
-        case 1: 1.75
-        case 2: 1.5
-        case 3: 1.25
-        case 4: 1.15
-        case 5: 1.1
-        default: 1.05
-        }
-
-        let headerFontSize = config.fontSize * sizeMultiplier
-        var headerFont: UIFont
-        if config.fontName == "San Francisco" || config.fontName == "System" {
-            headerFont = UIFont.systemFont(ofSize: headerFontSize, weight: .bold)
-        } else {
-            headerFont = UIFont(name: config.fontName, size: headerFontSize)
-                ?? UIFont.systemFont(ofSize: headerFontSize)
-            if let boldDescriptor = headerFont.fontDescriptor.withSymbolicTraits(.traitBold) {
-                headerFont = UIFont(descriptor: boldDescriptor, size: headerFontSize)
-            }
-        }
-
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = config.lineSpacing
-        style.paragraphSpacingBefore = config.paragraphSpacing
-        style.paragraphSpacing = config.paragraphSpacing / 2
-
-        attrs[.font] = headerFont
-        attrs[.paragraphStyle] = style
-    }
-
-    /// Merge list item attributes (hanging indent, tab stops).
-    private func mergeListItemAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = config.lineSpacing
-        style.headIndent = config.fontSize * 1.5
-        style.firstLineHeadIndent = 0
-        style.paragraphSpacing = config.paragraphSpacing / 3
-        style.tabStops = [NSTextTab(textAlignment: .left, location: config.fontSize * 1.5)]
-
-        attrs[.paragraphStyle] = style
     }
 
     /// Return the bullet/number prefix for a list item, or nil if the intent is not a list item.
@@ -269,41 +338,15 @@ class TextPaginator {
         return nil
     }
 
-    /// Merge block quote attributes (indentation, secondary color).
-    private func mergeBlockQuoteAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = config.lineSpacing
-        style.headIndent = config.fontSize * 1.5
-        style.firstLineHeadIndent = config.fontSize * 1.5
-        style.paragraphSpacing = config.paragraphSpacing
-
-        attrs[.paragraphStyle] = style
-        attrs[.foregroundColor] = UIColor.secondaryLabel
-    }
-
-    /// Merge code block attributes (monospace font, indentation).
-    private func mergeCodeBlockAttributes(into attrs: inout [NSAttributedString.Key: Any]) {
-        let monoFont = UIFont.monospacedSystemFont(ofSize: config.fontSize * 0.9, weight: .regular)
-
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = config.lineSpacing * 0.75
-        style.paragraphSpacing = config.paragraphSpacing
-        style.headIndent = config.fontSize * 0.75
-        style.firstLineHeadIndent = config.fontSize * 0.75
-
-        attrs[.font] = monoFont
-        attrs[.paragraphStyle] = style
-        attrs[.foregroundColor] = UIColor.secondaryLabel
-    }
-
     // MARK: - Inline Styling
 
     /// Merge inline attributes (bold, italic, code, strikethrough) into the given dictionary.
     private func mergeInlineAttributes(
         into attrs: inout [NSAttributedString.Key: Any],
-        intent: InlinePresentationIntent
+        intent: InlinePresentationIntent,
+        cache: StyleCache
     ) {
-        var font = (attrs[.font] as? UIFont) ?? config.font
+        var font = (attrs[.font] as? UIFont) ?? cache.baseFont
         var traits: UIFontDescriptor.SymbolicTraits = []
 
         if intent.contains(.stronglyEmphasized) {
@@ -318,7 +361,7 @@ class TextPaginator {
         }
 
         if intent.contains(.code) {
-            font = UIFont.monospacedSystemFont(ofSize: config.fontSize * 0.9, weight: .regular)
+            font = cache.monoFont
         }
 
         attrs[.font] = font
@@ -328,7 +371,9 @@ class TextPaginator {
         }
     }
 
-    /// Split attributed string into pages based on available height
+    /// Split attributed string into pages based on available height.
+    /// Reuses a single TextKit stack over a bounded adaptive lookahead window so
+    /// pagination scales linearly O(N) with chapter length instead of O(N^2).
     private func paginateAttributedString(
         _ attributedString: NSAttributedString,
         contentSize: CGSize,
@@ -351,52 +396,69 @@ class TextPaginator {
             return [page]
         }
 
+        let nsText = attributedString.string as NSString
+
+        // Reuse a single TextKit pipeline across all pages
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(size: contentSize)
+        textContainer.lineFragmentPadding = 0
+        textContainer.lineBreakMode = .byWordWrapping
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+
+        // Generous upper bound on characters that can fit on one page; grows if needed
+        let estimatedPageChars = Int((contentSize.width * contentSize.height) / max(1, config.fontSize * config.fontSize * 0.25))
+        let baseWindowSize = max(4096, estimatedPageChars + 2048)
+
         while currentLocation < fullLength {
-            // Create fresh text storage with remaining text
-            let remainingRange = NSRange(location: currentLocation, length: fullLength - currentLocation)
-            let remainingText = attributedString.attributedSubstring(from: remainingRange)
+            let remainingLength = fullLength - currentLocation
+            var windowLength = min(remainingLength, baseWindowSize)
+            var characterRange = NSRange(location: 0, length: 0)
 
-            let textStorage = NSTextStorage(attributedString: remainingText)
-            let layoutManager = NSLayoutManager()
-            let textContainer = NSTextContainer(size: contentSize)
+            while true {
+                let windowRange = NSRange(location: currentLocation, length: windowLength)
+                textStorage.setAttributedString(attributedString.attributedSubstring(from: windowRange))
 
-            textContainer.lineFragmentPadding = 0
-            textContainer.lineBreakMode = .byWordWrapping
+                layoutManager.ensureLayout(for: textContainer)
+                let glyphRange = layoutManager.glyphRange(for: textContainer)
+                if glyphRange.length == 0 {
+                    characterRange = NSRange(location: 0, length: 0)
+                    break
+                }
 
-            layoutManager.addTextContainer(textContainer)
-            textStorage.addLayoutManager(layoutManager)
+                var actualGlyphRange = NSRange()
+                characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: &actualGlyphRange)
 
-            // Force layout
-            layoutManager.ensureLayout(for: textContainer)
-
-            // Get the glyph range that fits in this container
-            let glyphRange = layoutManager.glyphRange(for: textContainer)
-
-            if glyphRange.length == 0 {
+                // If the entire lookahead window fit inside the container and more text remains,
+                // double the window so we measure the true page boundary.
+                if characterRange.length >= windowLength && windowLength < remainingLength {
+                    windowLength = min(remainingLength, windowLength * 2)
+                    continue
+                }
                 break
             }
 
-            // Convert glyph range to character range
-            var actualGlyphRange = NSRange()
-            let characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: &actualGlyphRange)
+            if characterRange.length == 0 {
+                break
+            }
 
             // Adjust for the offset we're at
             let absoluteRange = NSRange(location: currentLocation + characterRange.location, length: characterRange.length)
 
             // Try to break at a paragraph or sentence boundary
             let adjustedRange = adjustRangeToBreakPoint(
-                attributedString: attributedString,
+                text: nsText,
                 proposedRange: absoluteRange
             )
 
             // Extract the page content
             let pageContent = attributedString.attributedSubstring(from: adjustedRange)
-            let markdownSlice = extractMarkdownSlice(from: originalMarkdown, range: adjustedRange)
 
             let page = TextPage(
                 id: pageIndex,
                 attributedContent: pageContent,
-                markdownContent: markdownSlice,
+                markdownContent: "",
                 range: adjustedRange
             )
             pages.append(page)
@@ -428,10 +490,9 @@ class TextPaginator {
     /// Adjust range to break at a clean boundary without wasting too much space.
     /// Only searches the last portion of the page to keep pages consistently full.
     private func adjustRangeToBreakPoint(
-        attributedString: NSAttributedString,
+        text: NSString,
         proposedRange: NSRange
     ) -> NSRange {
-        let text = attributedString.string as NSString
         let endLocation = proposedRange.location + proposedRange.length
 
         // If we're at the end of the text, use the proposed range
@@ -463,11 +524,10 @@ class TextPaginator {
         // Try to find sentence break (. ! ?) in the tail. Only accept an ender that
         // is followed by whitespace; otherwise tokens like "3.5", "example.com" or
         // a closing quote after the period would be split across pages.
-        let sentenceEnders = CharacterSet(charactersIn: ".!?")
         var sentenceSearch = searchRange
         while sentenceSearch.length > 0 {
             let sentenceBreak = text.rangeOfCharacter(
-                from: sentenceEnders,
+                from: Self.sentenceEnders,
                 options: .backwards,
                 range: sentenceSearch
             )
@@ -502,18 +562,6 @@ class TextPaginator {
 
         // No good break point found, use proposed range
         return proposedRange
-    }
-
-    /// Extract markdown slice corresponding to character range
-    private func extractMarkdownSlice(from markdown: String, range: NSRange) -> String {
-        // This is a simplified extraction - in a full implementation,
-        // we'd maintain a mapping between attributed string ranges and original markdown
-        guard let stringRange = Range(range, in: markdown) else {
-            // If range conversion fails, return empty string
-            // This can happen if markdown was transformed during attribution
-            return ""
-        }
-        return String(markdown[stringRange])
     }
 }
 

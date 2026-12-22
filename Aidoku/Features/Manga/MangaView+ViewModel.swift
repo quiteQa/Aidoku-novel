@@ -414,8 +414,9 @@ extension MangaView.ViewModel {
             }
         } else if let source {
             // load new data from source
-            await source.partialMangaPublisher?.sink { @Sendable newManga in
-                Task { @MainActor in
+            await source.partialMangaPublisher?.sink { @Sendable [weak self] newManga in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
                     withAnimation {
                         self.manga = self.manga.copy(from: newManga)
                         self.chapters = self.filteredChapters()
@@ -448,9 +449,10 @@ extension MangaView.ViewModel {
     }
 
     func fetchDownloadedChapters() async {
+        let existingChapterDirs = Set((manga.chapters ?? chapters).map { $0.key.directoryName })
         let downloadedChapters = await DownloadManager.shared.getDownloadedChapters(for: manga.identifier)
             .filter { chapter in
-                !(manga.chapters ?? chapters).contains(where: { $0.key.directoryName == chapter.chapterId.directoryName })
+                !existingChapterDirs.contains(chapter.chapterId.directoryName)
             }
             .map { $0.toChapter() }
             .sorted { (lhs: AidokuRunner.Chapter, rhs: AidokuRunner.Chapter) in
@@ -558,8 +560,8 @@ extension MangaView.ViewModel {
                                 // add manga updates
                                 for chapter in newChapters
                                 where
-                                    chapterLangFilter != nil ? chapter.lang == chapterLangFilter : true
-                                    && !chapterScanlatorFilter.isEmpty ? chapterScanlatorFilter.contains(chapter.scanlator ?? "") : true
+                                    (chapterLangFilter == nil || chapter.lang == chapterLangFilter)
+                                    && (chapterScanlatorFilter.isEmpty || chapterScanlatorFilter.contains(chapter.scanlator ?? ""))
                                 {
                                     CoreDataManager.shared.createMangaUpdate(
                                         mangaId: mangaId,
@@ -620,11 +622,13 @@ extension MangaView.ViewModel {
     }
 
     private func loadDownloadStatus() async {
+        var updatedStatus = downloadStatus
         for chapter in (manga.chapters ?? chapters) + otherDownloadedChapters {
-            downloadStatus[chapter.key] = DownloadManager.shared.getDownloadStatus(
+            updatedStatus[chapter.key] = DownloadManager.shared.getDownloadStatus(
                 for: .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
             )
         }
+        downloadStatus = updatedStatus
     }
 
     private func loadBookmarked() async {
@@ -752,7 +756,7 @@ extension MangaView.ViewModel {
         } else if let download = notification.object as? Download {
             chapter = download.chapterIdentifier
         }
-        if let chapter {
+        if let chapter, chapter.mangaIdentifier == self.manga.identifier {
             downloadProgress.removeValue(forKey: chapter.chapterKey)
             downloadStatus[chapter.chapterKey] = DownloadManager.shared.getDownloadStatus(for: chapter)
             if let chapterIndex = otherDownloadedChapters.firstIndex(where: { $0.key == chapter.chapterKey }) {
@@ -765,10 +769,16 @@ extension MangaView.ViewModel {
 
     private func removeDownloads(_ notification: Notification) {
         if let chapters = notification.object as? [ChapterIdentifier] {
-            for chapter in chapters {
-                downloadProgress.removeValue(forKey: chapter.chapterKey)
-                downloadStatus[chapter.chapterKey] = DownloadStatus.none
+            let matching = chapters.filter { $0.mangaIdentifier == self.manga.identifier }
+            guard !matching.isEmpty else { return }
+            var updatedProgress = downloadProgress
+            var updatedStatus = downloadStatus
+            for chapter in matching {
+                updatedProgress.removeValue(forKey: chapter.chapterKey)
+                updatedStatus[chapter.chapterKey] = DownloadStatus.none
             }
+            downloadProgress = updatedProgress
+            downloadStatus = updatedStatus
         } else if
             let manga = notification.object as? MangaIdentifier,
             manga == self.manga.identifier

@@ -378,7 +378,7 @@ extension ReaderWebtoonPageNode {
         let imageTask = ImagePipeline.shared.loadImage(
             with: request,
             progress: { [weak progressView] _, completed, total in
-                guard let progressView else { return }
+                guard let progressView, total > 0 else { return }
                 Task { @MainActor in
                     progressView.setProgress(value: Float(completed) / Float(total), withAnimation: false)
                 }
@@ -579,6 +579,10 @@ extension ReaderWebtoonPageNode {
         transitionLayout(with: ASSizeRange(min: .zero, max: size), animated: true, shouldMeasureAsync: false)
     }
 
+    @available(iOS 16.0, *)
+    @MainActor
+    private static let sharedImageAnalyzer = ImageAnalyzer()
+
     @MainActor
     private func analyzeLiveText() async {
         guard
@@ -594,8 +598,10 @@ extension ReaderWebtoonPageNode {
         }
 
         liveTextAnalysisTask = Task { @MainActor [weak self] in
-            let analyzer = ImageAnalyzer()
-            let analysis = try? await analyzer.analyze(image, configuration: .init([.text, .machineReadableCode]))
+            let analysis = try? await Self.sharedImageAnalyzer.analyze(
+                image,
+                configuration: .init([.text, .machineReadableCode])
+            )
 
             guard
                 !Task.isCancelled,

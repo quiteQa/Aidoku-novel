@@ -93,6 +93,18 @@ actor ReaderTemporaryPageStore {
     }
 
     static func removeAllSessions() {
-        sessionsDirectory.removeItem()
+        let source = sessionsDirectory
+        guard FileManager.default.fileExists(atPath: source.path) else { return }
+        let cleanupURL = source
+            .deletingLastPathComponent()
+            .appendingPathComponent("ReaderSessions-cleanup-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.moveItem(at: source, to: cleanupURL)
+            Task.detached(priority: .utility) {
+                cleanupURL.removeItem()
+            }
+        } catch {
+            source.removeItem()
+        }
     }
 }

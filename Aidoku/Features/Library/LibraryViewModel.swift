@@ -232,9 +232,10 @@ extension LibraryViewModel {
             var pinnedManga: [MangaInfo] = []
             var manga: [MangaInfo] = []
             var sourceKeys: Set<String> = []
-            var unappliedFilters: [LibraryFilter] = []
+            let unappliedFilters = filters.filter { $0.type == .downloaded || $0.type == .hasUnread }
 
             let request = LibraryMangaObject.fetchRequest()
+            request.relationshipKeyPathsForPrefetching = ["manga", "categories"]
             if let currentCategory {
                 if currentCategory.isEmpty {
                     request.predicate = NSPredicate(format: "manga != nil AND categories.@count == 0")
@@ -289,7 +290,6 @@ extension LibraryViewModel {
                     let condition: Bool
                     switch filter.type {
                         case .downloaded:
-                            unappliedFilters.append(filter)
                             continue
                         case .tracking:
                             condition = CoreDataManager.shared.hasTrack(
@@ -297,7 +297,6 @@ extension LibraryViewModel {
                                 context: context
                             )
                         case .hasUnread:
-                            unappliedFilters.append(filter)
                             continue
                         case .started:
                             condition = CoreDataManager.shared.hasHistory(
@@ -487,29 +486,22 @@ extension LibraryViewModel {
         }
 
         let currentManga = self.manga + self.pinnedManga
+        let mangaIds = currentManga.map { ($0.hashValue, $0.id) }
 
-        // fetch new unread counts
-        let unreadCounts = await withTaskGroup(of: (Int, Int).self) { group in
-            var unreadCounts: [Int: Int] = [:]
-            for manga in currentManga {
-                group.addTask {
-                    let context = CoreDataManager.shared.container.newBackgroundContext()
-                    return context.performAndWait {
-                        let filters = CoreDataManager.shared.getMangaChapterFilters(mangaId: manga.id, context: context)
-                        let count = CoreDataManager.shared.unreadCount(
-                            mangaId: manga.id,
-                            lang: filters.language,
-                            scanlators: filters.scanlators,
-                            context: context
-                        )
-                        return (manga.hashValue, count)
-                    }
-                }
+        // fetch new unread counts in a single background context to avoid N-context contention
+        let unreadCounts: [Int: Int] = await CoreDataManager.shared.container.performBackgroundTask { context in
+            var counts: [Int: Int] = [:]
+            counts.reserveCapacity(mangaIds.count)
+            for (key, id) in mangaIds {
+                let filters = CoreDataManager.shared.getMangaChapterFilters(mangaId: id, context: context)
+                counts[key] = CoreDataManager.shared.unreadCount(
+                    mangaId: id,
+                    lang: filters.language,
+                    scanlators: filters.scanlators,
+                    context: context
+                )
             }
-            for await (key, count) in group {
-                unreadCounts[key] = count
-            }
-            return unreadCounts
+            return counts
         }
 
         // set unread counts

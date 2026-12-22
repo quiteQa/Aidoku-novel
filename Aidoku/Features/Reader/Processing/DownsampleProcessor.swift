@@ -38,33 +38,45 @@ struct DownsampleProcessor: ImageProcessing {
             return image // don't want to upscale
         }
 
-        let finalSize = CGSize(
-            width: CGFloat(round(image.size.width * scale)),
-            height: CGFloat(round(image.size.height * scale))
+        let targetWidth = max(1, Int(round(image.size.width * scale * scaleFactor)))
+        let targetHeight = max(1, Int(round(image.size.height * scale * scaleFactor)))
+
+        guard let cgImage = image.cgImage else {
+            return image
+        }
+
+        let isTransposed = switch image.imageOrientation {
+            case .left, .right, .leftMirrored, .rightMirrored: true
+            default: false
+        }
+        let contextWidth = isTransposed ? targetHeight : targetWidth
+        let contextHeight = isTransposed ? targetWidth : targetHeight
+
+        let colorSpace = cgImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let context = CGContext(
+            data: nil,
+            width: contextWidth,
+            height: contextHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) ?? CGContext(
+            data: nil,
+            width: contextWidth,
+            height: contextHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo
         )
 
-        var data = image.pngData()
-        if data == nil {
-            data = image.jpegData(compressionQuality: 1)
-            if data == nil {
-                return nil
-            }
-        }
+        guard let context else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: contextWidth, height: contextHeight))
 
-        let imageSourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let imageSource = CGImageSourceCreateWithData(data! as CFData, imageSourceOptions) else {
-            return nil
-        }
-
-        let maxDimension = round(max(finalSize.width, finalSize.height) * scaleFactor)
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension
-        ] as [CFString: Any] as CFDictionary
-
-        guard let output = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) else {
+        guard let output = context.makeImage() else {
             return nil
         }
 

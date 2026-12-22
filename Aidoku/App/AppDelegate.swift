@@ -426,6 +426,7 @@ extension AppDelegate {
             for item in items where item.lastUpdatedChapters.timeIntervalSince1970 == 21600 {
                 item.lastUpdatedChapters = item.lastUpdated
             }
+            try? context.save()
         }
 
         // move all sources in old sources directory to the new one
@@ -806,14 +807,13 @@ extension AppDelegate {
                 handler(textField)
 
                 if textFieldDisablesLastActionWhenEmpty && textFieldHandlers.count == 1 {
-                    actions.last?.isEnabled = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    let lastAction = actions.last
+                    lastAction?.isEnabled = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
-                    NotificationCenter.default.addObserver(forName: UITextField.textDidChangeNotification, object: textField, queue: .main) { _ in
-                        Task { @MainActor in
-                            let text = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            actions.last?.isEnabled = !text.isEmpty
-                        }
-                    }
+                    textField.addAction(UIAction { [weak textField, weak lastAction] _ in
+                        let text = textField?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        lastAction?.isEnabled = !text.isEmpty
+                    }, for: .editingChanged)
                 }
             }
         }

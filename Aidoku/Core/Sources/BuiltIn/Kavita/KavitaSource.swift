@@ -295,7 +295,6 @@ actor KavitaSourceRunner: Runner {
                 let filter = KavitaFilterV2(
                     statements: [.init(comparison: .equal, field: .libraries, value: id)],
                 )
-                var lastWorkingMirrorCopy = lastWorkingMirror
                 let res: [KavitaSeries] = try await helper.request(
                     path: "api/series/v2",
                     method: .POST,

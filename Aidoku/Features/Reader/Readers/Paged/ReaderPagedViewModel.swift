@@ -35,9 +35,10 @@ class ReaderPagedViewModel {
             pages = preloadedPages
             preloadedPages = []
             preloadedChapter = nil
+            self.chapter = chapter
         } else {
-            if !pages.isEmpty {
-                preloadedChapter = chapter
+            if !pages.isEmpty, let currentChapter = self.chapter {
+                preloadedChapter = currentChapter
                 preloadedPages = pages
             }
             self.chapter = chapter

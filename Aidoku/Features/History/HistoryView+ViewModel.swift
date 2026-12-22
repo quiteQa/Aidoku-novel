@@ -381,67 +381,71 @@ extension HistoryView.ViewModel {
         offset: Int,
         refreshingDays: Set<Int> = []
     ) async -> Int {
-        let historyObj = await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
-            CoreDataManager.shared.getRecentHistory(limit: limit, offset: offset, context: context)
-                .map {
-                    HistoryInfo(
-                        chapterId: .init(sourceKey: $0.sourceId, mangaKey: $0.mangaId, chapterKey: $0.chapterId),
-                        dateRead: $0.dateRead,
-                        progress: $0.progress,
-                        total: $0.total,
-                        completed: $0.completed
+        let (historyObj, newMangaCacheItems, newChapterCacheItems) = await CoreDataManager.shared
+            .container.performBackgroundTask { @Sendable context in
+                let recent = CoreDataManager.shared.getRecentHistory(limit: limit, offset: offset, context: context)
+                var infos: [HistoryInfo] = []
+                infos.reserveCapacity(recent.count)
+                var fetchedManga: [MangaIdentifier: AidokuRunner.Manga] = [:]
+                var checkedMangaIds = Set<MangaIdentifier>()
+                var fetchedChapters: [ChapterIdentifier: AidokuRunner.Chapter] = [:]
+
+                for item in recent {
+                    let chapterId = ChapterIdentifier(
+                        sourceKey: item.sourceId,
+                        mangaKey: item.mangaId,
+                        chapterKey: item.chapterId
                     )
+                    let mangaId = chapterId.mangaIdentifier
+                    infos.append(HistoryInfo(
+                        chapterId: chapterId,
+                        dateRead: item.dateRead,
+                        progress: item.progress,
+                        total: item.total,
+                        completed: item.completed
+                    ))
+                    if checkedMangaIds.insert(mangaId).inserted {
+                        if let manga = CoreDataManager.shared.getManga(mangaId: mangaId, context: context)?.toNewManga() {
+                            fetchedManga[mangaId] = manga
+                        }
+                    }
+                    if fetchedChapters[chapterId] == nil {
+                        if let chapter = CoreDataManager.shared.getChapter(chapterId: chapterId, context: context)?.toNewChapter() {
+                            fetchedChapters[chapterId] = chapter
+                        }
+                    }
                 }
-        }
+                return (infos, fetchedManga, fetchedChapters)
+            }
 
         var modifiedDays = refreshingDays
 
         var newHistoryData = await historyData
-        var newMangaCacheItems: [MangaIdentifier: AidokuRunner.Manga] = [:]
-        var newChapterCacheItems: [ChapterIdentifier: AidokuRunner.Chapter] = [:]
         var sourceKeys: Set<String> = []
+
+        let endOfDay = Date.endOfDay()
+        let startOfDay = Date.startOfDay()
+        let dayComponents = Set([Calendar.Component.day])
 
         for obj in historyObj {
             let readDate = obj.dateRead ?? Date.distantPast
-            let endOfDay = Date.endOfDay()
             let isInFuture = readDate > endOfDay
-            let endDate = if isInFuture {
-                // if the date is in the future, compare the difference to the start of the day instead of end
-                Date.startOfDay()
-            } else {
-                endOfDay
-            }
+            let endDate = isInFuture ? startOfDay : endOfDay
             let days = Calendar.autoupdatingCurrent.dateComponents(
-                Set([Calendar.Component.day]),
+                dayComponents,
                 from: readDate,
                 to: endDate
             ).day ?? 0
-
-            let (manga, chapter) = await CoreDataManager.shared.container.performBackgroundTask { context in
-                (
-                    CoreDataManager.shared.getManga(
-                        mangaId: obj.chapterId.mangaIdentifier,
-                        context: context
-                    )?.toNewManga(),
-                    CoreDataManager.shared.getChapter(
-                        chapterId: obj.chapterId,
-                        context: context
-                    )?.toNewChapter()
-                )
-            }
 
             let chapterId = obj.chapterId
             let mangaId = chapterId.mangaIdentifier
 
             // If manga or chapter is missing, add to queue for background loading
-            if manga == nil || chapter == nil {
+            if newMangaCacheItems[mangaId] == nil || newChapterCacheItems[chapterId] == nil {
                 await addToQueue(mangaId: mangaId, chapterKey: chapterId.chapterKey)
             }
 
             sourceKeys.insert(obj.chapterId.sourceKey)
-
-            if let manga { newMangaCacheItems[mangaId] = manga }
-            if let chapter { newChapterCacheItems[chapterId] = chapter }
 
             let newEntry = HistoryEntry(
                 chapterId: obj.chapterId,
@@ -470,10 +474,15 @@ extension HistoryView.ViewModel {
             )
         }
 
+        var newSourceCacheItems: [String: AidokuRunner.Source] = [:]
         for sourceKey in sourceKeys {
-            guard let source = await SourceManager.shared.source(for: sourceKey) else { continue }
-            await MainActor.run {
-                sourceCache[sourceKey] = source
+            if let source = await SourceManager.shared.source(for: sourceKey) {
+                newSourceCacheItems[sourceKey] = source
+            }
+        }
+        if !newSourceCacheItems.isEmpty {
+            await MainActor.run { [newSourceCacheItems] in
+                sourceCache.merge(newSourceCacheItems) { _, new in new }
             }
         }
 
@@ -531,15 +540,13 @@ extension HistoryView.ViewModel {
     }
 
     private func addMangaCacheItems(_ newItems: [MangaIdentifier: AidokuRunner.Manga]) {
-        for (key, manga) in newItems {
-            mangaCache[key] = manga
-        }
+        guard !newItems.isEmpty else { return }
+        mangaCache.merge(newItems) { _, new in new }
     }
 
     private func addChapterCacheItems(_ newItems: [ChapterIdentifier: AidokuRunner.Chapter]) {
-        for (key, chapter) in newItems {
-            chapterCache[key] = chapter
-        }
+        guard !newItems.isEmpty else { return }
+        chapterCache.merge(newItems) { _, new in new }
     }
 
     private func setHistoryData(_ newHistoryData: [Int: [HistoryEntry]]) {

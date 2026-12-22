@@ -60,9 +60,9 @@ extension String {
     func lastPathComponent() -> String {
         let s = self.last == "/" ? String(self.dropLast()) : self
         return if let idx = s.lastIndex(of: "/") {
-            String(s[index(idx, offsetBy: 1)...])
+            String(s[s.index(idx, offsetBy: 1)...])
         } else {
-            self
+            s
         }
     }
 

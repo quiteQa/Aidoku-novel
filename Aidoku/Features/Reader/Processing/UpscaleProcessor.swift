@@ -11,7 +11,10 @@ import Vision
 
 struct UpscaleProcessor: ImageProcessing {
     var identifier: String {
-        "com.github.Aidoku/Aidoku/upscale"
+        let model = ModelManager.shared.getEnabledModelFileName() ?? "none"
+        let maxHeight = UserDefaults.standard.integer(forKey: "Reader.upscaleMaxHeight")
+        let quality = AppSettings.reader.upscaleQuality.get().rawValue
+        return "com.github.Aidoku/Aidoku/upscale?m=\(model)&h=\(maxHeight)&q=\(quality)"
     }
 
     func process(_ image: PlatformImage) -> PlatformImage? {

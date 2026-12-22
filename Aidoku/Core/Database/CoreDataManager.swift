@@ -220,6 +220,7 @@ extension CoreDataManager {
             context.mergePolicy = NSMergePolicy(merge: .mergeByPropertyObjectTrumpMergePolicyType)
             context.performAndWait {
                 let historyFetchRequest = NSPersistentHistoryTransaction.fetchRequest!
+                historyFetchRequest.predicate = NSPredicate(format: "author == %@", "NSCloudKitMirroringDelegate.import")
                 let request: NSPersistentHistoryChangeRequest
                 if let token = self.historyToken() {
                     request = .fetchHistory(after: token)

@@ -76,6 +76,7 @@ extension CoreDataManager {
     /// Gets sorted history objects.
     func getRecentHistory(limit: Int, offset: Int, context: NSManagedObjectContext) -> [HistoryObject] {
         let request = HistoryObject.fetchRequest()
+        request.relationshipKeyPathsForPrefetching = ["chapter"]
         request.sortDescriptors = [
             NSSortDescriptor(key: "dateRead", ascending: false),
             NSSortDescriptor(key: "chapter.chapter", ascending: false)
@@ -175,46 +176,54 @@ extension CoreDataManager {
     // format: [chapterId: (page (-1 if completed), read date)]
     func getReadingHistory(mangaId: MangaIdentifier) async -> [String: (page: Int, date: Int)] {
         await container.performBackgroundTask { context in
-            let objects = self.getHistoryForManga(mangaId: mangaId, context: context)
-
-            var needsSave = false
-            var historyDict: [String: (page: Int, date: Int)] = [:]
-
-            let inLibrary = self.hasLibraryManga(mangaId: mangaId, context: context)
-
-            for history in objects {
-                // remove duplicate read history objects for the same chapter
-                if historyDict[history.chapterId] != nil {
-                    needsSave = true
-                    context.delete(history)
-                    continue
-                }
-                // link history to chapter if link is missing
-                if inLibrary && history.chapter == nil {
-                    if let chapter = self.getChapter(
-                        chapterId: .init(
-                            sourceKey: mangaId.sourceKey,
-                            mangaKey: mangaId.mangaKey,
-                            chapterKey: history.chapterId
-                        ),
-                        context: context
-                    ) {
-                        history.chapter = chapter
-                        needsSave = true
-                    }
-                }
-                historyDict[history.chapterId] = (
-                    history.completed ? -1 : Int(history.progress),
-                    Int(history.dateRead?.timeIntervalSince1970 ?? -1)
-                )
-            }
-
-            if needsSave {
-                try? context.save()
-            }
-
-            return historyDict
+            self.getReadingHistory(mangaId: mangaId, context: context)
         }
+    }
+
+    // format: [chapterId: (page (-1 if completed), read date)]
+    func getReadingHistory(
+        mangaId: MangaIdentifier,
+        context: NSManagedObjectContext
+    ) -> [String: (page: Int, date: Int)] {
+        let objects = self.getHistoryForManga(mangaId: mangaId, context: context)
+
+        var needsSave = false
+        var historyDict: [String: (page: Int, date: Int)] = [:]
+
+        let inLibrary = self.hasLibraryManga(mangaId: mangaId, context: context)
+
+        for history in objects {
+            // remove duplicate read history objects for the same chapter
+            if historyDict[history.chapterId] != nil {
+                needsSave = true
+                context.delete(history)
+                continue
+            }
+            // link history to chapter if link is missing
+            if inLibrary && history.chapter == nil {
+                if let chapter = self.getChapter(
+                    chapterId: .init(
+                        sourceKey: mangaId.sourceKey,
+                        mangaKey: mangaId.mangaKey,
+                        chapterKey: history.chapterId
+                    ),
+                    context: context
+                ) {
+                    history.chapter = chapter
+                    needsSave = true
+                }
+            }
+            historyDict[history.chapterId] = (
+                history.completed ? -1 : Int(history.progress),
+                Int(history.dateRead?.timeIntervalSince1970 ?? -1)
+            )
+        }
+
+        if needsSave {
+            try? context.save()
+        }
+
+        return historyDict
     }
 
     @MainActor

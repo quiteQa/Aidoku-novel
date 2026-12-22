@@ -86,7 +86,8 @@ extension MyAnimeListApi {
         var url = URL(string: baseApiUrl + "/manga")!
         url.queryParameters = [
             "q": query.take(first: 64), // Search query can't be greater than 64 characters
-            "nsfw": "true"
+            "nsfw": "true",
+            "fields": "id,title,synopsis,num_chapters,main_picture,status,media_type,start_date,my_list_status"
         ]
         return try await self.request(url: url)
     }

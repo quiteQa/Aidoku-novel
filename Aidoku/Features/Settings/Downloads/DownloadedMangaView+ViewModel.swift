@@ -57,60 +57,64 @@ extension DownloadedMangaView.ViewModel {
         chapters = sortChapters(chapters)
     }
 
+    private static let titleNumberRegexes: [NSRegularExpression] = [
+        #"(?:chapter|ch\.?|episode|ep\.?)\s*(\d+(?:\.\d+)?)"#,
+        #"^(\d+(?:\.\d+)?)(?:\s|$)"#,  // Starting with number
+        #"(\d+(?:\.\d+)?)$"#           // Ending with number
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+
     private func sortChapters(_ chapters: [DownloadedChapterInfo]) -> [DownloadedChapterInfo] {
-        let sorted = chapters.sorted { lhs, rhs in
+        // Precompute lowercased titles and extracted numeric keys in O(N) instead of O(N log N)
+        let keyed = chapters.map { chapter -> (chapter: DownloadedChapterInfo, lowerTitle: String, extractedNum: Double?) in
+            let lowerTitle = chapter.displayTitle.lowercased()
+            let extractedNum = (chapter.chapterNumber == nil && chapter.volumeNumber == nil)
+                ? extractNumberFromTitle(lowerTitle)
+                : nil
+            return (chapter, lowerTitle, extractedNum)
+        }
+
+        let sorted = keyed.sorted { lhs, rhs in
             // Primary sort: by chapter number if both have it
-            if let lhsChapter = lhs.chapterNumber, let rhsChapter = rhs.chapterNumber {
+            if let lhsChapter = lhs.chapter.chapterNumber, let rhsChapter = rhs.chapter.chapterNumber {
                 if lhsChapter != rhsChapter {
                     return lhsChapter < rhsChapter
                 }
                 // If chapter numbers are equal, sort by volume number
-                if let lhsVolume = lhs.volumeNumber, let rhsVolume = rhs.volumeNumber {
+                if let lhsVolume = lhs.chapter.volumeNumber, let rhsVolume = rhs.chapter.volumeNumber {
                     return lhsVolume < rhsVolume
                 }
             }
 
             // Secondary sort: by volume number if only one has chapter number
-            if let lhsVolume = lhs.volumeNumber, let rhsVolume = rhs.volumeNumber {
+            if let lhsVolume = lhs.chapter.volumeNumber, let rhsVolume = rhs.chapter.volumeNumber {
                 return lhsVolume < rhsVolume
             }
 
-            // Tertiary sort: by display title (which includes smart formatting)
-            let lhsTitle = lhs.displayTitle.lowercased()
-            let rhsTitle = rhs.displayTitle.lowercased()
-
             // Try to extract numbers from display titles for numeric comparison
-            if let lhsNum = extractNumberFromTitle(lhsTitle),
-               let rhsNum = extractNumberFromTitle(rhsTitle) {
+            let lhsNum = lhs.extractedNum ?? extractNumberFromTitle(lhs.lowerTitle)
+            let rhsNum = rhs.extractedNum ?? extractNumberFromTitle(rhs.lowerTitle)
+            if let lhsNum, let rhsNum {
                 return lhsNum < rhsNum
             }
 
             // Final fallback: alphabetical comparison of display titles
-            return lhsTitle.localizedStandardCompare(rhsTitle) == .orderedAscending
-        }
+            return lhs.lowerTitle.localizedStandardCompare(rhs.lowerTitle) == .orderedAscending
+        }.map(\.chapter)
 
         return sortAscending ? sorted : sorted.reversed()
     }
 
     private func extractNumberFromTitle(_ title: String) -> Double? {
-        // Look for patterns like "Chapter 1", "Ch. 15.5", "Episode 42", etc.
-        let patterns = [
-            #"(?:chapter|ch\.?|episode|ep\.?)\s*(\d+(?:\.\d+)?)"#,
-            #"^(\d+(?:\.\d+)?)(?:\s|$)"#,  // Starting with number
-            #"(\d+(?:\.\d+)?)$"#           // Ending with number
-        ]
-
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
-               let range = Range(match.range(at: 1), in: title) {
-                let numberString = String(title[range])
-                if let number = Double(numberString) {
-                    return number
-                }
+        let range = NSRange(title.startIndex..., in: title)
+        for regex in Self.titleNumberRegexes {
+            if
+                let match = regex.firstMatch(in: title, range: range),
+                let captureRange = Range(match.range(at: 1), in: title),
+                let number = Double(title[captureRange])
+            {
+                return number
             }
         }
-
         return nil
     }
 

@@ -62,28 +62,38 @@ actor ModelManager {
 
         if fileName.hasSuffix(".mlpackage") {
             // download as a zip
-            let tempZipURL = fileURL.appendingPathExtension("zip")
             let tempModelURL = fileURL.appendingPathExtension("download")
             let fm = FileManager.default
             defer {
-                try? fm.removeItem(at: tempZipURL)
                 try? fm.removeItem(at: tempModelURL)
             }
-            let (data, _) = try await URLSession.shared.data(from: url.appendingPathExtension("zip"))
-            try data.write(to: tempZipURL, options: .atomic)
+            let (downloadedZipURL, _) = try await URLSession.shared.download(from: url.appendingPathExtension("zip"))
+            defer {
+                try? fm.removeItem(at: downloadedZipURL)
+            }
 
             // unzip before removing an existing installation
-            try fm.unzipItem(at: tempZipURL, to: tempModelURL)
+            try fm.unzipItem(at: downloadedZipURL, to: tempModelURL)
             if fm.fileExists(atPath: fileURL.path) {
                 try fm.removeItem(at: fileURL)
             }
             try fm.moveItem(at: tempModelURL, to: fileURL)
         } else {
             // download as a single file (.mlmodel)
-            let (data, _) = try await URLSession.shared.data(from: url)
-            try data.write(to: fileURL, options: .atomic)
+            let fm = FileManager.default
+            let (downloadedFileURL, _) = try await URLSession.shared.download(from: url)
+            defer {
+                try? fm.removeItem(at: downloadedFileURL)
+            }
+            if fm.fileExists(atPath: fileURL.path) {
+                try fm.removeItem(at: fileURL)
+            }
+            try fm.moveItem(at: downloadedFileURL, to: fileURL)
         }
 
+        if let compiledURL = try? compiledModelURL(forModelFile: fileName) {
+            try? FileManager.default.removeItem(at: compiledURL)
+        }
         imageModelCache[fileName] = nil
 
         let metadataURL = try metadataURL(forModelFile: fileName)
@@ -97,6 +107,10 @@ actor ModelManager {
 
         // remove model file
         try? FileManager.default.removeItem(at: fileURL)
+        // remove compiled cache if present
+        if let compiledURL = try? compiledModelURL(forModelFile: fileName) {
+            try? FileManager.default.removeItem(at: compiledURL)
+        }
         // remove metadata file
         if let metadataURL = try? metadataURL(forModelFile: fileName) {
             try? FileManager.default.removeItem(at: metadataURL)
@@ -246,6 +260,11 @@ extension ModelManager {
         try modelsDirectory().appendingPathComponent(fileName + ".json")
     }
 
+    // get the url to a cached compiled model directory
+    private func compiledModelURL(forModelFile fileName: String) throws -> URL {
+        try modelsDirectory().appendingPathComponent(fileName + ".mlmodelc")
+    }
+
     // load a usable instance of an image model from the disk
     private func loadModel(info: ModelInfo) throws -> ImageProcessingModel? {
         let modelsDir = try modelsDirectory()
@@ -271,9 +290,21 @@ extension ModelManager {
 
         guard let modelType = info.type else { return nil }
 
-        // load coreml model
-        let compiledUrl = try MLModel.compileModel(at: fileURL)
-        let mlModel = try MLModel(contentsOf: compiledUrl)
+        // load compiled coreml model, caching compiled output on disk to avoid recompiling every launch
+        let cachedCompiledURL = try compiledModelURL(forModelFile: fileName)
+        let mlModel: MLModel
+        if FileManager.default.fileExists(atPath: cachedCompiledURL.path) {
+            mlModel = try MLModel(contentsOf: cachedCompiledURL)
+        } else {
+            let tempCompiledURL = try MLModel.compileModel(at: fileURL)
+            do {
+                try FileManager.default.moveItem(at: tempCompiledURL, to: cachedCompiledURL)
+                mlModel = try MLModel(contentsOf: cachedCompiledURL)
+            } catch {
+                mlModel = try MLModel(contentsOf: tempCompiledURL)
+                try? FileManager.default.removeItem(at: tempCompiledURL)
+            }
+        }
         let model: ImageProcessingModel?
 
         let config = info.config?.compactMapValues { $0.toRaw() } ?? [:]

@@ -150,15 +150,17 @@ extension MultiArrayModel {
             }
         }
 
-        // helper to send values from [0,1] to [0,255] and clamp
+        // helper to send values from [0,1] to [0,255] and clamp using caller-provided scratch buffers
         func normalizeAccelerate(
-            _ src: UnsafePointer<Float32>, _ dst: UnsafeMutablePointer<UInt8>, count: Int
+            _ src: UnsafePointer<Float32>,
+            _ dst: UnsafeMutablePointer<UInt8>,
+            tempMul: inout [Float32],
+            tempClip: inout [Float32],
+            count: Int
         ) {
             var scale: Float32 = 255
             var minVal: Float32 = 0
             var maxVal: Float32 = 255
-            var tempMul = [Float32](repeating: 0, count: count)
-            var tempClip = [Float32](repeating: 0, count: count)
             // multiply by 255
             vDSP_vsmul(src, 1, &scale, &tempMul, 1, vDSP_Length(count))
             // clamp to [0,255]
@@ -167,38 +169,57 @@ extension MultiArrayModel {
             vDSP_vfixu8(&tempClip, 1, dst, 1, vDSP_Length(count))
         }
 
-        // process final output
+        // process final output without concurrent writes to shared imgData
         var imgData: [UInt8] = [UInt8](repeating: 0, count: outWidth * outHeight * channels)
+        let blockCount = outBlockSize * outBlockSize
 
-        await withTaskGroup(of: Void.self) { group in
+        let completed = await withTaskGroup(of: (originX: Int, originY: Int, tileRGB: [UInt8])?.self) { group in
             for await (i, prediction) in predictionStream {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return false
+                }
+                let rect = rects[i]
+                let originX = Int(rect.origin.x) * outScale
+                let originY = Int(rect.origin.y) * outScale
                 group.addTask {
-                    let rect = rects[i]
-                    let originX = Int(rect.origin.x) * outScale
-                    let originY = Int(rect.origin.y) * outScale
+                    guard !Task.isCancelled else { return nil }
                     let dataPointer = prediction.dataPointer.assumingMemoryBound(to: Float32.self)
+                    var tempMul = [Float32](repeating: 0, count: blockCount)
+                    var tempClip = [Float32](repeating: 0, count: blockCount)
+                    var tempBlock = [UInt8](repeating: 0, count: blockCount)
+                    var tileRGB = [UInt8](repeating: 0, count: blockCount * 3)
                     for channel in 0..<3 {
-                        let channelOffset = outBlockSize * outBlockSize * channel
+                        let channelOffset = blockCount * channel
                         let src = dataPointer.advanced(by: channelOffset)
-                        let count = outBlockSize * outBlockSize
-                        // use temporary buffer for this channel's output
-                        var tempBlock = [UInt8](repeating: 0, count: count)
-                        normalizeAccelerate(src, &tempBlock, count: count)
-                        // write to output image buffer
-                        for srcY in 0..<outBlockSize {
-                            for srcX in 0..<outBlockSize {
-                                let destX = originX + srcX
-                                let destY = originY + srcY
-                                let destIndex = (destY * outWidth + destX) * channels + channel
-                                let srcIndex = srcY * outBlockSize + srcX
-                                guard destIndex >= 0, srcIndex >= 0 else { continue }
-                                imgData[destIndex] = tempBlock[srcIndex]
-                            }
+                        normalizeAccelerate(src, &tempBlock, tempMul: &tempMul, tempClip: &tempClip, count: blockCount)
+                        for idx in 0..<blockCount {
+                            tileRGB[idx * 3 + channel] = tempBlock[idx]
                         }
+                    }
+                    return (originX, originY, tileRGB)
+                }
+            }
+
+            for await result in group {
+                guard let (originX, originY, tileRGB) = result else { continue }
+                for srcY in 0..<outBlockSize {
+                    let destY = originY + srcY
+                    guard destY >= 0, destY < outHeight else { continue }
+                    for srcX in 0..<outBlockSize {
+                        let destX = originX + srcX
+                        guard destX >= 0, destX < outWidth else { continue }
+                        let srcPixel = (srcY * outBlockSize + srcX) * 3
+                        let destIndex = (destY * outWidth + destX) * channels
+                        imgData[destIndex] = tileRGB[srcPixel]
+                        imgData[destIndex + 1] = tileRGB[srcPixel + 1]
+                        imgData[destIndex + 2] = tileRGB[srcPixel + 2]
                     }
                 }
             }
+            return !Task.isCancelled
         }
+        guard completed else { return nil }
 
         applyGrayscaleMask(
             expandedImage.grayscaleMask,
@@ -556,51 +577,42 @@ private extension CGImage {
         let grayscaleMask: [UInt8]? = if preserveGrayscale {
             createGrayscaleMask(pixelData: u8Array)
         } else {
-            []
+            nil
         }
 
-        var rArr = [Float](repeating: 0, count: mainW * mainH)
-        var gArr = [Float](repeating: 0, count: mainW * mainH)
-        var bArr = [Float](repeating: 0, count: mainW * mainH)
+        let pixelCount = mainW * mainH
+        var tempFloat = [Float](repeating: 0, count: pixelCount)
+        var tempScaled = [Float](repeating: 0, count: pixelCount)
 
         u8Array.withUnsafeBufferPointer { buf in
             guard let src = buf.baseAddress else { return }
             var scale: Float = 1 / 255
             var eta = clipEta8
-            // red
-            var tempR = [Float](repeating: 0, count: mainW * mainH)
-            var tempR2 = [Float](repeating: 0, count: mainW * mainH)
-            vDSP_vfltu8(src, 4, &tempR, 1, vDSP_Length(mainW * mainH))
-            vDSP_vsmsa(&tempR, 1, &scale, &eta, &tempR2, 1, vDSP_Length(mainW * mainH))
-            rArr = tempR2
-            // green
-            var tempG = [Float](repeating: 0, count: mainW * mainH)
-            var tempG2 = [Float](repeating: 0, count: mainW * mainH)
-            vDSP_vfltu8(src.advanced(by: 1), 4, &tempG, 1, vDSP_Length(mainW * mainH))
-            vDSP_vsmsa(&tempG, 1, &scale, &eta, &tempG2, 1, vDSP_Length(mainW * mainH))
-            gArr = tempG2
-            // blue
-            var tempB = [Float](repeating: 0, count: mainW * mainH)
-            var tempB2 = [Float](repeating: 0, count: mainW * mainH)
-            vDSP_vfltu8(src.advanced(by: 2), 4, &tempB, 1, vDSP_Length(mainW * mainH))
-            vDSP_vsmsa(&tempB, 1, &scale, &eta, &tempB2, 1, vDSP_Length(mainW * mainH))
-            bArr = tempB2
-        }
+            for channel in 0..<3 {
+                vDSP_vfltu8(src.advanced(by: channel), 4, &tempFloat, 1, vDSP_Length(pixelCount))
+                vDSP_vsmsa(&tempFloat, 1, &scale, &eta, &tempScaled, 1, vDSP_Length(pixelCount))
 
-        // copy to expanded array
-        for channel in 0..<3 {
-            let srcArr = channel == 0 ? rArr : (channel == 1 ? gArr : bArr)
-            for y in 0..<mainH {
-                let srcRow = y * mainW
-                let dstStart = (channel * exwidth * exheight) + (mainOffsetY + y) * exwidth + mainOffsetX
-                arr[dstStart..<dstStart + mainW].withUnsafeMutableBufferPointer { dstBuf in
-                    srcArr[srcRow..<srcRow + mainW].withUnsafeBufferPointer { srcBuf in
-                        if let srcAddress = srcBuf.baseAddress {
-                            dstBuf.baseAddress?.update(from: srcAddress, count: mainW)
+                let channelBase = channel * exwidth * exheight
+                tempScaled.withUnsafeBufferPointer { srcBuf in
+                    guard let srcAddr = srcBuf.baseAddress else { return }
+                    arr.withUnsafeMutableBufferPointer { dstBuf in
+                        guard let dstAddr = dstBuf.baseAddress else { return }
+                        for y in 0..<mainH {
+                            let dstStart = channelBase + (mainOffsetY + y) * exwidth + mainOffsetX
+                            dstAddr.advanced(by: dstStart).update(from: srcAddr.advanced(by: y * mainW), count: mainW)
                         }
                     }
                 }
             }
+        }
+
+        guard shrinkSize > 0 else {
+            return (pixels: arr, grayscaleMask: grayscaleMask)
+        }
+
+        @inline(__always)
+        func mainPixel(channel: Int, x: Int, y: Int) -> Float {
+            arr[channel * exwidth * exheight + (mainOffsetY + y) * exwidth + (mainOffsetX + x)] - clipEta8
         }
 
         // helper to fill a region with a color
@@ -616,127 +628,73 @@ private extension CGImage {
         }
 
         // process sides and corners
-        // top left
-        let tlR = rArr[0] - clipEta8
-        let tlG = gArr[0] - clipEta8
-        let tlB = bArr[0] - clipEta8
-        fillRegion(channel: 0, xRange: 0..<shrinkSize, yRange: 0..<shrinkSize, value: tlR)
-        fillRegion(channel: 1, xRange: 0..<shrinkSize, yRange: 0..<shrinkSize, value: tlG)
-        fillRegion(channel: 2, xRange: 0..<shrinkSize, yRange: 0..<shrinkSize, value: tlB)
-        // top right
-        let trR = rArr[mainW - 1] - clipEta8
-        let trG = gArr[mainW - 1] - clipEta8
-        let trB = bArr[mainW - 1] - clipEta8
-        fillRegion(
-            channel: 0,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: 0..<shrinkSize, value: trR
-        )
-        fillRegion(
-            channel: 1,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: 0..<shrinkSize, value: trG
-        )
-        fillRegion(
-            channel: 2,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: 0..<shrinkSize, value: trB
-        )
-        // bottom left
-        let blR = rArr[(mainH - 1) * mainW] - clipEta8
-        let blG = gArr[(mainH - 1) * mainW] - clipEta8
-        let blB = bArr[(mainH - 1) * mainW] - clipEta8
-        fillRegion(
-            channel: 0,
-            xRange: 0..<shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: blR
-        )
-        fillRegion(
-            channel: 1,
-            xRange: 0..<shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: blG
-        )
-        fillRegion(
-            channel: 2,
-            xRange: 0..<shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: blB
-        )
-        // bottom right
-        let brR = rArr[mainW * mainH - 1] - clipEta8
-        let brG = gArr[mainW * mainH - 1] - clipEta8
-        let brB = bArr[mainW * mainH - 1] - clipEta8
-        fillRegion(
-            channel: 0,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: brR
-        )
-        fillRegion(
-            channel: 1,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: brG
-        )
-        fillRegion(
-            channel: 2,
-            xRange: width + shrinkSize..<width + 2 * shrinkSize,
-            yRange: height + shrinkSize..<height + 2 * shrinkSize, value: brB
-        )
+        for channel in 0..<3 {
+            // top left
+            fillRegion(
+                channel: channel,
+                xRange: 0..<shrinkSize,
+                yRange: 0..<shrinkSize,
+                value: mainPixel(channel: channel, x: 0, y: 0)
+            )
+            // top right
+            fillRegion(
+                channel: channel,
+                xRange: width + shrinkSize..<width + 2 * shrinkSize,
+                yRange: 0..<shrinkSize,
+                value: mainPixel(channel: channel, x: mainW - 1, y: 0)
+            )
+            // bottom left
+            fillRegion(
+                channel: channel,
+                xRange: 0..<shrinkSize,
+                yRange: height + shrinkSize..<height + 2 * shrinkSize,
+                value: mainPixel(channel: channel, x: 0, y: mainH - 1)
+            )
+            // bottom right
+            fillRegion(
+                channel: channel,
+                xRange: width + shrinkSize..<width + 2 * shrinkSize,
+                yRange: height + shrinkSize..<height + 2 * shrinkSize,
+                value: mainPixel(channel: channel, x: mainW - 1, y: mainH - 1)
+            )
+        }
 
         // top and bottom sides
         for x in 0..<width {
-            let rTop = rArr[x] - clipEta8
-            let gTop = gArr[x] - clipEta8
-            let bTop = bArr[x] - clipEta8
-            let rBot = rArr[(mainH - 1) * mainW + x] - clipEta8
-            let gBot = gArr[(mainH - 1) * mainW + x] - clipEta8
-            let bBot = bArr[(mainH - 1) * mainW + x] - clipEta8
             let xx = x + shrinkSize
-            fillRegion(channel: 0, xRange: xx..<xx + 1, yRange: 0..<shrinkSize, value: rTop)
-            fillRegion(channel: 1, xRange: xx..<xx + 1, yRange: 0..<shrinkSize, value: gTop)
-            fillRegion(channel: 2, xRange: xx..<xx + 1, yRange: 0..<shrinkSize, value: bTop)
-            fillRegion(
-                channel: 0,
-                xRange: xx..<xx + 1,
-                yRange: height + shrinkSize..<height + 2 * shrinkSize, value: rBot
-            )
-            fillRegion(
-                channel: 1,
-                xRange: xx..<xx + 1,
-                yRange: height + shrinkSize..<height + 2 * shrinkSize, value: gBot
-            )
-            fillRegion(
-                channel: 2,
-                xRange: xx..<xx + 1,
-                yRange: height + shrinkSize..<height + 2 * shrinkSize, value: bBot
-            )
+            for channel in 0..<3 {
+                fillRegion(
+                    channel: channel,
+                    xRange: xx..<xx + 1,
+                    yRange: 0..<shrinkSize,
+                    value: mainPixel(channel: channel, x: x, y: 0)
+                )
+                fillRegion(
+                    channel: channel,
+                    xRange: xx..<xx + 1,
+                    yRange: height + shrinkSize..<height + 2 * shrinkSize,
+                    value: mainPixel(channel: channel, x: x, y: mainH - 1)
+                )
+            }
         }
 
         // left and right sides
         for y in 0..<height {
-            let rLeft = rArr[y * mainW] - clipEta8
-            let gLeft = gArr[y * mainW] - clipEta8
-            let bLeft = bArr[y * mainW] - clipEta8
-            let rRight = rArr[y * mainW + mainW - 1] - clipEta8
-            let gRight = gArr[y * mainW + mainW - 1] - clipEta8
-            let bRight = bArr[y * mainW + mainW - 1] - clipEta8
             let yy = y + shrinkSize
-            fillRegion(channel: 0, xRange: 0..<shrinkSize, yRange: yy..<yy + 1, value: rLeft)
-            fillRegion(channel: 1, xRange: 0..<shrinkSize, yRange: yy..<yy + 1, value: gLeft)
-            fillRegion(channel: 2, xRange: 0..<shrinkSize, yRange: yy..<yy + 1, value: bLeft)
-            fillRegion(
-                channel: 0,
-                xRange: width + shrinkSize..<width + 2 * shrinkSize,
-                yRange: yy..<yy + 1, value: rRight
-            )
-            fillRegion(
-                channel: 1,
-                xRange: width + shrinkSize..<width + 2 * shrinkSize,
-                yRange: yy..<yy + 1, value: gRight
-            )
-            fillRegion(
-                channel: 2,
-                xRange: width + shrinkSize..<width + 2 * shrinkSize,
-                yRange: yy..<yy + 1, value: bRight
-            )
+            for channel in 0..<3 {
+                fillRegion(
+                    channel: channel,
+                    xRange: 0..<shrinkSize,
+                    yRange: yy..<yy + 1,
+                    value: mainPixel(channel: channel, x: 0, y: y)
+                )
+                fillRegion(
+                    channel: channel,
+                    xRange: width + shrinkSize..<width + 2 * shrinkSize,
+                    yRange: yy..<yy + 1,
+                    value: mainPixel(channel: channel, x: mainW - 1, y: y)
+                )
+            }
         }
 
         return (pixels: arr, grayscaleMask: grayscaleMask)

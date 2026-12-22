@@ -153,7 +153,7 @@ actor TrackerManager {
             let readLastChapter = if
                 chapterNum != nil,
                 let totalChapters = state.totalChapters,
-                let lastReadChapter = state.lastReadChapter
+                let lastReadChapter = update.lastReadChapter ?? state.lastReadChapter
             {
                 totalChapters == Int(floor(lastReadChapter))
             } else if (chapterNum == nil || displayMode == .volume) && update.lastReadVolume != nil {
@@ -678,41 +678,64 @@ extension TrackerManager {
         }
 
         pageUpdateTask = Task {
-            var stillPending: [PageTrackUpdate] = []
-            var successes = 0
+            defer { pageUpdateTask = nil }
 
-            for var update in trackingState.pendingPageUpdates {
-                guard let tracker = TrackerManager.getTracker(id: update.trackerId) as? PageTracker else {
-                    continue // tracker no longer exists, remove the update
+            while !trackingState.pendingPageUpdates.isEmpty {
+                let batch = trackingState.pendingPageUpdates
+                trackingState.pendingPageUpdates.removeAll()
+
+                var stillPending: [PageTrackUpdate] = []
+                var successes = 0
+
+                for var update in batch {
+                    guard let tracker = TrackerManager.getTracker(id: update.trackerId) as? PageTracker else {
+                        continue // tracker no longer exists, remove the update
+                    }
+                    do {
+                        try await tracker.setProgress(
+                            trackId: update.trackId,
+                            chapterId: update.chapterId,
+                            progress: update.progress
+                        )
+                        if update.failCount > 0 {
+                            successes += 1
+                        }
+                    } catch {
+                        LogManager.logger.error("Failed to set tracker progress (\(tracker.id)): \(error)")
+                        update.failCount += 1
+                        if update.failCount >= 3 {
+                            LogManager.logger.warn("Removing failed page update after 3 attempts: \(update)")
+                            continue // remove update after three failed attempts (initial + two retries)
+                        }
+                        stillPending.append(update)
+                    }
                 }
-                do {
-                    try await tracker.setProgress(
-                        trackId: update.trackId,
-                        chapterId: update.chapterId,
-                        progress: update.progress
-                    )
-                    if update.failCount > 0 {
-                        successes += 1
+
+                if successes > 0 {
+                    LogManager.logger.info("Processed \(successes) previously failed page tracker update\(successes > 1 ? "s" : "")")
+                }
+
+                let newlyQueued = trackingState.pendingPageUpdates
+                if newlyQueued.isEmpty {
+                    trackingState.pendingPageUpdates = stillPending
+                    savePageTrackingState()
+                    break
+                } else {
+                    // Preserve any newer updates queued during the batch over older failed ones
+                    var merged = stillPending.filter { failed in
+                        !newlyQueued.contains {
+                            $0.trackerId == failed.trackerId
+                                && $0.trackId == failed.trackId
+                                && $0.chapterId == failed.chapterId
+                        }
                     }
-                } catch {
-                    LogManager.logger.error("Failed to set tracker progress (\(tracker.id)): \(error)")
-                    update.failCount += 1
-                    if update.failCount >= 3 {
-                        LogManager.logger.warn("Removing failed page update after 3 attempts: \(update)")
-                        continue // remove update after three failed attempts (initial + two retries)
-                    }
-                    stillPending.append(update)
+                    merged.append(contentsOf: newlyQueued)
+                    trackingState.pendingPageUpdates = merged
+                    savePageTrackingState()
                 }
             }
-
-            if successes > 0 {
-                LogManager.logger.info("Processed \(successes) previously failed page tracker update\(successes > 1 ? "s" : "")")
-            }
-
-            trackingState.pendingPageUpdates = stillPending
-            savePageTrackingState()
-            pageUpdateTask = nil
         }
+        await pageUpdateTask?.value
     }
 
     private func savePageTrackingState() {

@@ -72,7 +72,7 @@ struct DownloadQueueView: View {
                                         .font(.callout)
                                         .lineLimit(1)
                                     let progress = self.progress[download.chapterIdentifier]
-                                    let value: Float = if let progress {
+                                    let value: Float = if let progress, progress.total > 0 {
                                         Float(progress.progress) / Float(progress.total)
                                     } else {
                                         0

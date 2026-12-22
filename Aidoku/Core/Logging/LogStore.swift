@@ -8,6 +8,8 @@
 import Foundation
 
 actor LogStore {
+    private static let maxEntries = 5000
+
     var entries: [LogEntry] = []
     private var continuations: [UUID: AsyncStream<LogEntry>.Continuation] = [:]
     private var streamUrl: URL?
@@ -15,6 +17,9 @@ actor LogStore {
     func addEntry(level: LogType, message: String) {
         let entry = LogEntry(date: Date(), type: level, message: message)
         entries.append(entry)
+        if entries.count > Self.maxEntries {
+            entries.removeFirst(entries.count - Self.maxEntries)
+        }
         if let streamUrl {
             Task {
                 var request = URLRequest(url: streamUrl)

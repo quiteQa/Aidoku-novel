@@ -44,7 +44,7 @@ class AudioHandler: NSObject, WKURLSchemeHandler {
                 let (data, _) = try await URLSession.shared.data(for: request)
 
                 await MainActor.run {
-                    guard self.tasks.contains(taskId) else { return }
+                    guard self.tasks.remove(taskId) != nil else { return }
 
                     let response = HTTPURLResponse(
                         url: requestUrl,
@@ -61,7 +61,7 @@ class AudioHandler: NSObject, WKURLSchemeHandler {
                 }
             } catch {
                 await MainActor.run {
-                    guard self.tasks.contains(taskId) else { return }
+                    guard self.tasks.remove(taskId) != nil else { return }
                     task.didFailWithError(error)
                 }
             }
@@ -75,6 +75,8 @@ class AudioHandler: NSObject, WKURLSchemeHandler {
 
 @available(iOS 18.0, *)
 class ImageHandler: NSObject, WKURLSchemeHandler {
+    private var tasks = Set<ObjectIdentifier>()
+
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let requestUrl = task.request.url,
               let components = URLComponents(url: requestUrl, resolvingAgainstBaseURL: false),
@@ -84,9 +86,14 @@ class ImageHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
+        let taskId = ObjectIdentifier(task)
+        tasks.insert(taskId)
+
         LookupEngine.shared.withMediaFile(dictName: dictionary, mediaPath: mediaPath) { data in
-            let mime = mimeType(for: mediaPath)
+            let mime = self.mimeType(for: mediaPath)
             Task { @MainActor in
+                guard self.tasks.remove(taskId) != nil else { return }
+
                 guard !data.isEmpty else {
                     task.didFailWithError(URLError(.fileDoesNotExist))
                     return
@@ -105,7 +112,9 @@ class ImageHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        tasks.remove(ObjectIdentifier(task))
+    }
 
     private func mimeType(for path: String) -> String {
         switch URL(fileURLWithPath: path).pathExtension.lowercased() {

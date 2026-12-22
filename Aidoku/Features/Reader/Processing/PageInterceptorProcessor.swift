@@ -72,11 +72,14 @@ struct PageInterceptorProcessor: ImageProcessing {
             image: imageDescriptor
         )
 
-        let result = try await source.processPageImage(response: response, context: pageContext)
-
-        try await source.remove(value: imageDescriptor)
-
-        return result
+        do {
+            let result = try await source.processPageImage(response: response, context: pageContext)
+            try? await source.remove(value: imageDescriptor)
+            return result
+        } catch {
+            try? await source.remove(value: imageDescriptor)
+            throw error
+        }
     }
 
     func processWithoutImage(request: ImageRequest) throws -> ImageContainer {

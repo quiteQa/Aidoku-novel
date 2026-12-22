@@ -373,12 +373,14 @@ extension SuwayomiHelper {
         var cookie: String?
     }
 
+    private static let noRedirectSession = URLSession(
+        configuration: .ephemeral,
+        delegate: NoRedirectDelegate(),
+        delegateQueue: nil
+    )
+
     private static func send(_ request: URLRequest, followRedirects: Bool = true) async -> SuwayomiResponse {
-        let session = if followRedirects {
-            URLSession.shared
-        } else {
-            URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
-        }
+        let session = followRedirects ? URLSession.shared : noRedirectSession
 
         guard
             let (data, response) = try? await session.data(for: request),
